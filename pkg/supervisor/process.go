@@ -182,6 +182,30 @@ var (
 	ErrConfigNotFound = errors.New("config file not found")
 )
 
+func startCoreCommand(cleanBin string, args []string, binDir string, withAmbient bool) (*exec.Cmd, io.ReadCloser, io.ReadCloser, error, error, error) {
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
+	cmd := exec.Command(cleanBin, args...)
+	cmd.Dir = binDir
+	cmd.Env = append(os.Environ(),
+		"XRAY_LOCATION_ASSET="+binDir,
+		"V2RAY_LOCATION_ASSET="+binDir,
+	)
+	stdoutPipe, errOut := cmd.StdoutPipe()
+	stderrPipe, errErr := cmd.StderrPipe()
+	setSysProcAttr(cmd, withAmbient)
+
+	if err := cmd.Start(); err != nil {
+		if errOut == nil && stdoutPipe != nil {
+			_ = stdoutPipe.Close()
+		}
+		if errErr == nil && stderrPipe != nil {
+			_ = stderrPipe.Close()
+		}
+		return cmd, nil, nil, errOut, errErr, err
+	}
+	return cmd, stdoutPipe, stderrPipe, errOut, errErr, nil
+}
+
 // StartCore starts a proxy engine process
 func (pm *ProcessManager) StartCore(coreName, binPath, configPath string) error {
 	pm.mu.Lock()
@@ -234,18 +258,12 @@ func (pm *ProcessManager) StartCore(coreName, binPath, configPath string) error 
 		return fmt.Errorf("invalid or unauthorized binary path: %q", binPath)
 	}
 
-	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
-	cmd := exec.Command(cleanBin, args...)
-	cmd.Dir = binDir
-	cmd.Env = append(os.Environ(),
-		"XRAY_LOCATION_ASSET="+binDir,
-		"V2RAY_LOCATION_ASSET="+binDir,
-	)
-	stdoutPipe, errOut := cmd.StdoutPipe()
-	stderrPipe, errErr := cmd.StderrPipe()
-	setSysProcAttr(cmd)
-
-	if err := cmd.Start(); err != nil {
+	cmd, stdoutPipe, stderrPipe, errOut, errErr, err := startCoreCommand(cleanBin, args, binDir, true)
+	if err != nil && hasAmbientCaps(cmd) && shouldRetryWithoutAmbientCaps(err) {
+		log.Printf("[sentinel-core] %s: ambient capability propagation rejected (%v), retrying without AmbientCaps", normName, err)
+		cmd, stdoutPipe, stderrPipe, errOut, errErr, err = startCoreCommand(cleanBin, args, binDir, false)
+	}
+	if err != nil {
 		log.Printf("[sentinel-core] %s", i18n.TGlobal("LOG_SUPERVISOR_FAILED_START", normName, err))
 		return fmt.Errorf("failed to start %s: %w", normName, err)
 	}
