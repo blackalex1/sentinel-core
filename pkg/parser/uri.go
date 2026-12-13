@@ -11,6 +11,11 @@ import (
 	"github.com/blackalex1/sentinel-core/pkg/ast"
 )
 
+func isTruthyQueryParam(val string) bool {
+	v := strings.TrimSpace(val)
+	return v == "1" || strings.EqualFold(v, "true") || strings.EqualFold(v, "yes")
+}
+
 // isValidHost validates if the parsed hostname is non-empty and well-formed
 func isValidHost(host string) bool {
 	if host == "" {
@@ -57,7 +62,11 @@ func normalizeUnbracketedIPv6(rawURI string) string {
 		possibleHost := hostport[:lastColon]
 		possiblePort := hostport[lastColon+1:]
 		if ip := net.ParseIP(possibleHost); ip != nil && ip.To4() == nil {
-			if _, err := strconv.Atoi(possiblePort); err == nil {
+			leadPort := possiblePort
+			if idx := strings.IndexAny(possiblePort, ",-"); idx != -1 {
+				leadPort = possiblePort[:idx]
+			}
+			if _, err := strconv.Atoi(leadPort); err == nil {
 				return prefix + userinfo + "[" + possibleHost + "]:" + possiblePort + suffix
 			}
 		}
@@ -79,7 +88,7 @@ func extractFragmentAndClean(rawURI string) (string, string) {
 	if idx := strings.Index(trimmed, "#"); idx != -1 {
 		rawFrag := trimmed[idx+1:]
 		trimmed = trimmed[:idx]
-		if unescaped, err := url.QueryUnescape(rawFrag); err == nil && unescaped != "" {
+		if unescaped, err := url.PathUnescape(rawFrag); err == nil && unescaped != "" {
 			fragment = unescaped
 		} else {
 			fragment = rawFrag
@@ -126,6 +135,12 @@ func ParseURI(rawURI string) (*ast.ServerProfile, error) {
 		return parseTrojan(trimmed)
 	} else if strings.HasPrefix(lower, "hy2://") || strings.HasPrefix(lower, "hysteria2://") {
 		return parseHysteria2(trimmed)
+	} else if strings.HasPrefix(lower, "hysteria://") {
+		return parseHysteria1(trimmed)
+	} else if strings.HasPrefix(lower, "anytls://") {
+		return parseAnyTLS(trimmed)
+	} else if strings.HasPrefix(lower, "naive+https://") || strings.HasPrefix(lower, "naive+quic://") || strings.HasPrefix(lower, "naive://") {
+		return parseNaive(trimmed)
 	} else if strings.HasPrefix(lower, "ss://") {
 		return parseShadowsocks(trimmed)
 	} else if strings.HasPrefix(lower, "tuic://") {

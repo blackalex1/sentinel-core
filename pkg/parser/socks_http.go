@@ -12,8 +12,10 @@ import (
 func parseSocks(raw string) (*ast.ServerProfile, error) {
 	cleanURI, fragment := extractFragmentAndClean(raw)
 	clean := cleanURI
-	if strings.HasPrefix(clean, "socks5://") {
-		clean = "socks://" + strings.TrimPrefix(clean, "socks5://")
+	if len(clean) >= 9 && strings.EqualFold(clean[:9], "socks5://") {
+		clean = "socks://" + clean[9:]
+	} else if len(clean) >= 8 && strings.EqualFold(clean[:8], "socks://") {
+		clean = "socks://" + clean[8:]
 	}
 	u, err := url.Parse(clean)
 	if err != nil {
@@ -63,7 +65,7 @@ func parseSocks(raw string) (*ast.ServerProfile, error) {
 
 func parseHTTP(raw string) (*ast.ServerProfile, error) {
 	cleanURI, fragment := extractFragmentAndClean(raw)
-	isTLS := strings.HasPrefix(cleanURI, "https://")
+	isTLS := len(cleanURI) >= 8 && strings.EqualFold(cleanURI[:8], "https://")
 	u, err := url.Parse(cleanURI)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse http proxy URI: %w", err)
@@ -115,4 +117,32 @@ func parseHTTP(raw string) (*ast.ServerProfile, error) {
 	}
 	profile.Normalize()
 	return profile, nil
+}
+
+func generateSocks(p *ast.ServerProfile) (string, error) {
+	auth := ""
+	if p.Username != "" || p.Password != "" {
+		auth = url.UserPassword(p.Username, p.Password).String() + "@"
+	}
+	uri := fmt.Sprintf("socks5://%s%s", auth, formatHostPort(p.Address, p.Port))
+	if p.Name != "" {
+		uri += "#" + url.PathEscape(p.Name)
+	}
+	return uri, nil
+}
+
+func generateHTTP(p *ast.ServerProfile) (string, error) {
+	scheme := "http"
+	if p.Security == ast.SecurityTLS {
+		scheme = "https"
+	}
+	auth := ""
+	if p.Username != "" || p.Password != "" {
+		auth = url.UserPassword(p.Username, p.Password).String() + "@"
+	}
+	uri := fmt.Sprintf("%s://%s%s", scheme, auth, formatHostPort(p.Address, p.Port))
+	if p.Name != "" {
+		uri += "#" + url.PathEscape(p.Name)
+	}
+	return uri, nil
 }

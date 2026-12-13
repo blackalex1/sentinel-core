@@ -644,3 +644,15 @@ func TestRoutingCascadeRelayScenario(t *testing.T) {
 		t.Errorf("exported JSON missing defaultTarget 'to-exit-node':\n%s", exported)
 	}
 }
+
+func TestSanitizeIP_IPv6Brackets(t *testing.T) {
+	if got := SanitizeIP("[::1]"); got != "::1/128" {
+		t.Errorf("expected '::1/128', got %q", got)
+	}
+	if got := SanitizeIP("[2001:db8::1]"); got != "2001:db8::1/128" {
+		t.Errorf("expected '2001:db8::1/128', got %q", got)
+	}
+	if got := SanitizeIP("  192.168.1.1/24  "); got != "192.168.1.1/24" {
+		t.Errorf("expected '192.168.1.1/24', got %q", got)
+	}
+}

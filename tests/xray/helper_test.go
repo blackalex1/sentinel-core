@@ -62,9 +62,14 @@ func runXraySyntaxCheck(t *testing.T, testName, configJSON string) {
 	}
 	tmpFile.Close()
 
-	cmd := exec.Command(xrayBin, "-test", "-config", tmpFile.Name())
+	execPath := xrayBin
+	var binDir string
 	if absBin, err := filepath.Abs(xrayBin); err == nil {
-		binDir := filepath.Dir(absBin)
+		execPath = absBin
+		binDir = filepath.Dir(absBin)
+	}
+	cmd := exec.Command(execPath, "-test", "-config", tmpFile.Name())
+	if binDir != "" {
 		cmd.Dir = binDir
 		cmd.Env = append(os.Environ(), "XRAY_LOCATION_ASSET="+binDir)
 	}

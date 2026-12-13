@@ -16,7 +16,7 @@ import (
 
 	"github.com/blackalex1/sentinel-core/pkg/ast"
 	"github.com/blackalex1/sentinel-core/pkg/builder"
-	"github.com/blackalex1/sentinel-core/pkg/compiler/hysteria"
+	hyserver "github.com/blackalex1/sentinel-core/pkg/compiler/hysteria/server"
 )
 
 func createTestCertAndKey(t *testing.T) (certPath, keyPath string, cleanup func()) {
@@ -90,7 +90,7 @@ func TestHysteria2_Server_PasswordAuth(t *testing.T) {
 		BandwidthDown: "1000 mbps",
 	}
 
-	sc := hysteria.NewServerCompiler()
+	sc := hyserver.NewCompiler()
 	serverJSON, err := sc.CompileServer(inbound, 0, "info")
 	if err != nil {
 		t.Fatalf("failed to compile Hysteria 2 server config: %v", err)
@@ -144,7 +144,7 @@ func TestHysteria2_Server_HTTPWebhookAuth(t *testing.T) {
 		},
 	}
 
-	sc := hysteria.NewServerCompiler()
+	sc := hyserver.NewCompiler()
 	serverJSON, err := sc.CompileServer(inbound, 0, "info")
 	if err != nil {
 		t.Fatalf("failed to compile HTTP webhook auth server config: %v", err)

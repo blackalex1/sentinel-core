@@ -171,7 +171,10 @@ func SentinelClassifyConnection(eventJSON *C.char, policyJSON *C.char, lang *C.c
 
 	policy := netfilter.DefaultClassifierPolicy()
 	if goPolJSON != "" {
-		_ = json.Unmarshal([]byte(goPolJSON), &policy)
+		if err := json.Unmarshal([]byte(goPolJSON), &policy); err != nil {
+			errResp, _ := json.Marshal(map[string]string{"error": "invalid policy JSON: " + err.Error()})
+			return C.CString(string(errResp))
+		}
 	}
 
 	res := netfilter.ClassifyConnection(ev, policy, goLang)
@@ -219,11 +222,13 @@ func SentinelFindHysteriaClientEmail(linesJSON *C.char, dstIP *C.char, dstPort C
 
 	var lines []string
 	if err := json.Unmarshal([]byte(goLinesJSON), &lines); err != nil {
-		return C.CString("")
+		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
+		return C.CString(string(errResp))
 	}
 
 	email := detector.FindEmailInHysteriaLog(lines, goDstIP, int(dstPort), int(maxAgeSec))
-	return C.CString(email)
+	respBytes, _ := json.Marshal(map[string]string{"email": email})
+	return C.CString(string(respBytes))
 }
 
 //export SentinelFindClientIPForEmail
@@ -233,11 +238,13 @@ func SentinelFindClientIPForEmail(linesJSON *C.char, email *C.char, maxAgeSec C.
 
 	var lines []string
 	if err := json.Unmarshal([]byte(goLinesJSON), &lines); err != nil {
-		return C.CString("")
+		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
+		return C.CString(string(errResp))
 	}
 
 	ip := detector.FindClientIPForEmailInHysteriaLog(lines, goEmail, int(maxAgeSec))
-	return C.CString(ip)
+	respBytes, _ := json.Marshal(map[string]string{"ip": ip})
+	return C.CString(string(respBytes))
 }
 
 //export SentinelParseAuthLogLine
@@ -278,12 +285,18 @@ func SentinelStartSecurityPipeline(configJSON *C.char) *C.char {
 	goCfgJSON := safeGoString(configJSON)
 	cfg := ingest.DefaultPipelineConfig()
 	if goCfgJSON != "" {
-		_ = json.Unmarshal([]byte(goCfgJSON), &cfg)
+		if err := json.Unmarshal([]byte(goCfgJSON), &cfg); err != nil {
+			errResp, _ := json.Marshal(map[string]any{"success": false, "error": "invalid pipeline config JSON: " + err.Error()})
+			return C.CString(string(errResp))
+		}
 	}
 
 	pipeline := ingest.GetDefaultSecurityPipeline()
 	pipeline.Configure(cfg)
-	_ = pipeline.Start(context.Background())
+	if err := pipeline.Start(context.Background()); err != nil {
+		errResp, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
+		return C.CString(string(errResp))
+	}
 	return C.CString(`{"success": true}`)
 }
 

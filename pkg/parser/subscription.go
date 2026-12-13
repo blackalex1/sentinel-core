@@ -14,9 +14,15 @@ func ParseSubscription(rawContent string) ([]*ast.ServerProfile, error) {
 		return []*ast.ServerProfile{}, nil
 	}
 
-	// Try base64 decoding first if it looks like a single continuous base64 block
-	if !strings.Contains(trimmed, "://") && !strings.Contains(trimmed, "\n") {
-		if decoded, err := decodeBase64Safe(trimmed); err == nil && strings.Contains(decoded, "://") {
+	// Try base64 decoding first if the payload has no URI schemes (handles multi-line wrapped base64 blocks too).
+	if !strings.Contains(trimmed, "://") {
+		compact := strings.Map(func(r rune) rune {
+			if r == '\r' || r == '\n' || r == ' ' || r == '\t' {
+				return -1
+			}
+			return r
+		}, trimmed)
+		if decoded, err := decodeBase64Safe(compact); err == nil && strings.Contains(decoded, "://") {
 			trimmed = decoded
 		}
 	}

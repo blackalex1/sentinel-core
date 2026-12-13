@@ -16,6 +16,25 @@ import (
 	"github.com/blackalex1/sentinel-core/pkg/supervisor"
 )
 
+func startLocalHTTPPingTarget(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to create target listener: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ping", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("pong-from-real-target"))
+	})
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
 // TestE2E_RealSingBox_ClientTrafficAndSessionTracking starts a real sing-box server,
 // starts a real sing-box client, routes real HTTP traffic through the authenticated proxy tunnel,
 // and verifies that sentinel-core captures the real connection event and session info.
@@ -34,23 +53,7 @@ func TestE2E_RealSingBox_ClientTrafficAndSessionTracking(t *testing.T) {
 	pm.ClearInMemoryLogs(coreName)
 
 	// 1. Start a local HTTP upstream target server
-	targetListener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("failed to create target listener: %v", err)
-	}
-	defer targetListener.Close()
-	targetPort := targetListener.Addr().(*net.TCPAddr).Port
-
-	targetMux := http.NewServeMux()
-	targetMux.HandleFunc("/ping", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("pong-from-real-target"))
-	})
-	targetServer := &http.Server{Handler: targetMux}
-	go func() {
-		_ = targetServer.Serve(targetListener)
-	}()
-	defer targetServer.Close()
+	targetPort := startLocalHTTPPingTarget(t)
 
 	// 2. Configure real Sing-box server with vless inbound and user authentication
 	serverPort := getFreePort(t)
@@ -337,6 +340,8 @@ func TestE2E_RealXray_ClientTrafficAndSessionTracking(t *testing.T) {
 
 	time.Sleep(400 * time.Millisecond)
 
+	targetPort := startLocalHTTPPingTarget(t)
+
 	// 4. Send real traffic via client SOCKS5 proxy to trigger connection
 	proxyURL, err := url.Parse(fmt.Sprintf("socks5://127.0.0.1:%d", clientPort))
 	if err != nil {
@@ -350,8 +355,9 @@ func TestE2E_RealXray_ClientTrafficAndSessionTracking(t *testing.T) {
 		Timeout: 2 * time.Second,
 	}
 
+	targetURL := fmt.Sprintf("http://127.0.0.1:%d/ping", targetPort)
 	go func() {
-		_, _ = httpClient.Get("http://example.com:80")
+		_, _ = httpClient.Get(targetURL)
 	}()
 
 	// 5. Verify Sentinel Core SessionTracker captured the real Xray session
@@ -489,6 +495,8 @@ func TestE2E_RealHysteria2_ClientTrafficAndSessionTracking(t *testing.T) {
 
 	time.Sleep(400 * time.Millisecond)
 
+	targetPort := startLocalHTTPPingTarget(t)
+
 	// Send traffic through proxy
 	proxyURL, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", clientPort))
 	httpClient := &http.Client{
@@ -498,8 +506,9 @@ func TestE2E_RealHysteria2_ClientTrafficAndSessionTracking(t *testing.T) {
 		Timeout: 2 * time.Second,
 	}
 
+	targetURL := fmt.Sprintf("http://127.0.0.1:%d/ping", targetPort)
 	go func() {
-		_, _ = httpClient.Get("http://example.com:80")
+		_, _ = httpClient.Get(targetURL)
 	}()
 
 	// Verify Sentinel Core SessionTracker captured the real Hysteria session

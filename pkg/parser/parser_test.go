@@ -242,6 +242,32 @@ func TestParseAndGenerate_Hysteria2_Comprehensive(t *testing.T) {
 	if !strings.HasPrefix(gen, "hysteria2://") {
 		t.Fatalf("expected hysteria2:// prefix, got: %s", gen)
 	}
+
+	// Official v2.14 `hysteria share` multi-port authority + gecko + ech + hop-interval + fastopen + lazy
+	shareURI := "hysteria2://mysecret@example.com:443,20000-30000/?ech=AD7%2BDQA%3D&insecure=1&obfs=gecko&obfs-password=geckosecret&pinSHA256=aabbcc&sni=example.com&hop-interval=45s&fastopen=1&lazy=1#ShareV214"
+	pShare, err := ParseURI(shareURI)
+	if err != nil {
+		t.Fatalf("failed to parse official v2.14 share URI: %v", err)
+	}
+	if pShare.Address != "example.com" || pShare.Port != 443 || pShare.PortHopping != "20000-30000" {
+		t.Errorf("unexpected v2.14 address/port/hop: %+v", pShare)
+	}
+	if pShare.ObfsType != "gecko" || pShare.ObfsPassword != "geckosecret" || pShare.ECHConfigList != "AD7+DQA=" {
+		t.Errorf("unexpected v2.14 obfs/ech: %+v", pShare)
+	}
+	if pShare.HopInterval != "45s" || !pShare.FastOpen || !pShare.Lazy {
+		t.Errorf("unexpected v2.14 hopInterval/fastopen/lazy: %+v", pShare)
+	}
+
+	// Roundtrip IPv6 multi-port authority
+	ipv6Share := "hy2://pass@[2001:db8::1]:8443,30000-31000?sni=ipv6.example.com#Hy2V6Multi"
+	pV6M, err := ParseURI(ipv6Share)
+	if err != nil {
+		t.Fatalf("failed to parse IPv6 multi-port share URI: %v", err)
+	}
+	if pV6M.Address != "2001:db8::1" || pV6M.Port != 8443 || pV6M.PortHopping != "30000-31000" {
+		t.Errorf("unexpected IPv6 multi-port parse: %+v", pV6M)
+	}
 }
 
 func TestParseAndGenerate_Shadowsocks_Comprehensive(t *testing.T) {
@@ -799,5 +825,129 @@ func TestParseAndGenerate_IPv6_RFC3849(t *testing.T) {
 	}
 	if !strings.Contains(genSS, "@[2001:db8:1000::1]:8388") {
 		t.Errorf("generated Shadowsocks must contain bracketed IPv6: %s", genSS)
+	}
+}
+
+func TestParser_RegressionFixes(t *testing.T) {
+	// 1. Space and '+' roundtrip in fragment & credentials
+	origTrojan := &ast.ServerProfile{
+		Protocol:             ast.ProtoTrojan,
+		Name:                 "US Node + VIP 1",
+		Address:              "trojan.example.com",
+		Port:                 443,
+		Password:             "p+a s:s@1",
+		Security:             ast.SecurityTLS,
+		PinnedPeerCertSha256: "abcdef012345",
+	}
+	tURI, err := GenerateURI(origTrojan)
+	if err != nil {
+		t.Fatalf("GenerateURI(trojan) failed: %v", err)
+	}
+	parsedTrojan, err := ParseURI(tURI)
+	if err != nil {
+		t.Fatalf("ParseURI(%q) failed: %v", tURI, err)
+	}
+	if parsedTrojan.Name != origTrojan.Name || parsedTrojan.Password != origTrojan.Password {
+		t.Errorf("Trojan roundtrip mismatch: got Name=%q Pass=%q, want Name=%q Pass=%q",
+			parsedTrojan.Name, parsedTrojan.Password, origTrojan.Name, origTrojan.Password)
+	}
+	if parsedTrojan.PinnedPeerCertSha256 != "abcdef012345" {
+		t.Errorf("expected PinSHA256 preserved, got %q", parsedTrojan.PinnedPeerCertSha256)
+	}
+
+	// 2. Shadowsocks SIP002 plugin roundtrip
+	origSS := &ast.ServerProfile{
+		Protocol: ast.ProtoShadowsocks,
+		Name:     "SS Plugin + Space",
+		Address:  "ss.example.com",
+		Port:     8388,
+		Cipher:   "aes-256-gcm",
+		Password: "secret",
+		Extra:    map[string]interface{}{"plugin": "obfs-local;obfs=http;obfs-host=bing.com"},
+	}
+	ssURI, err := GenerateURI(origSS)
+	if err != nil {
+		t.Fatalf("GenerateURI(ss) failed: %v", err)
+	}
+	parsedSS, err := ParseURI(ssURI)
+	if err != nil {
+		t.Fatalf("ParseURI(%q) failed: %v", ssURI, err)
+	}
+	if parsedSS.Name != origSS.Name || parsedSS.Extra["plugin"] != origSS.Extra["plugin"] {
+		t.Errorf("SS plugin/name roundtrip mismatch: %+v", parsedSS)
+	}
+
+	// 3. VMess preserves scy, type, alpn, insecure, and gRPC path
+	origVMess := &ast.ServerProfile{
+		Protocol:    ast.ProtoVMess,
+		Name:        "VMess gRPC",
+		Address:     "vmess.example.com",
+		Port:        443,
+		UUID:        "11111111-1111-1111-1111-111111111111",
+		Cipher:      "chacha20-poly1305",
+		Transport:   ast.TransportGRPC,
+		HeaderType:  "gun",
+		ServiceName: "mygrpc",
+		Security:    ast.SecurityTLS,
+		ALPN:        []string{"h2"},
+		Insecure:    true,
+	}
+	vmURI, err := GenerateURI(origVMess)
+	if err != nil {
+		t.Fatalf("GenerateURI(vmess) failed: %v", err)
+	}
+	parsedVMess, err := ParseURI(vmURI)
+	if err != nil {
+		t.Fatalf("ParseURI(%q) failed: %v", vmURI, err)
+	}
+	if parsedVMess.Cipher != "chacha20-poly1305" || parsedVMess.HeaderType != "gun" ||
+		!parsedVMess.Insecure || parsedVMess.ServiceName != "mygrpc" || len(parsedVMess.ALPN) != 1 {
+		t.Errorf("VMess roundtrip lost fields: %+v", parsedVMess)
+	}
+
+	// 4. Multiline Base64 subscription decoding
+	rawSub := tURI + "\n" + vmURI + "\n"
+	b64Sub := base64.StdEncoding.EncodeToString([]byte(rawSub))
+	wrapped := b64Sub[:20] + "\r\n" + b64Sub[20:40] + "\n" + b64Sub[40:]
+	subNodes, err := ParseSubscription(wrapped)
+	if err != nil || len(subNodes) != 2 {
+		t.Errorf("expected 2 nodes from wrapped base64 subscription, got len=%d err=%v", len(subNodes), err)
+	}
+}
+
+func TestGenerateURI_SeedAndAlterID(t *testing.T) {
+	vlessURI := "vless://11111111-1111-1111-1111-111111111111@example.com:443?type=kcp&seed=kcp-secret#KCPNode"
+	parsedVLESS, err := ParseURI(vlessURI)
+	if err != nil {
+		t.Fatalf("ParseURI VLESS failed: %v", err)
+	}
+	if parsedVLESS.Seed != "kcp-secret" {
+		t.Fatalf("expected Seed=kcp-secret, got %q", parsedVLESS.Seed)
+	}
+	regenVLESS, err := GenerateURI(parsedVLESS)
+	if err != nil {
+		t.Fatalf("GenerateURI VLESS failed: %v", err)
+	}
+	reparsedVLESS, err := ParseURI(regenVLESS)
+	if err != nil || reparsedVLESS.Seed != "kcp-secret" {
+		t.Fatalf("VLESS seed lost after GenerateURI->ParseURI: uri=%q node=%+v err=%v", regenVLESS, reparsedVLESS, err)
+	}
+
+	rawVMess := `{"v":"2","ps":"VMessAid","add":"example.com","port":"443","id":"11111111-1111-1111-1111-111111111111","aid":"16","net":"tcp","type":"none","tls":""}`
+	vmURI := "vmess://" + base64.StdEncoding.EncodeToString([]byte(rawVMess))
+	parsedVMess, err := ParseURI(vmURI)
+	if err != nil {
+		t.Fatalf("ParseURI VMess failed: %v", err)
+	}
+	if parsedVMess.AlterID != 16 {
+		t.Fatalf("expected AlterID=16, got %d", parsedVMess.AlterID)
+	}
+	regenVMess, err := GenerateURI(parsedVMess)
+	if err != nil {
+		t.Fatalf("GenerateURI VMess failed: %v", err)
+	}
+	reparsedVMess, err := ParseURI(regenVMess)
+	if err != nil || reparsedVMess.AlterID != 16 {
+		t.Fatalf("VMess alterId lost after GenerateURI->ParseURI: uri=%q node=%+v err=%v", regenVMess, reparsedVMess, err)
 	}
 }

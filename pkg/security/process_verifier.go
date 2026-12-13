@@ -1,9 +1,10 @@
 package security
 
 import (
-	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/blackalex1/sentinel-core/pkg/i18n"
 )
 
 // IsMasqueradedSystemProcess detects MITRE ATT&CK T1036 (Masquerading / Fake System Executables).
@@ -39,7 +40,7 @@ func IsMasqueradedSystemProcess(callerID, fullPath string) (bool, string) {
 		}
 	}
 
-	return true, fmt.Sprintf("MITRE T1036: Маскировка процесса! Вредоносный бинарник '%s' запущен вне системной директории Windows (%s)", name, fullPath)
+	return true, i18n.TGlobal("SEC_MASQ_PROCESS", name, fullPath)
 }
 
 // isProtectedSystemEntity ensures ONLY genuinely verified OS components are immune to broad quarantine.

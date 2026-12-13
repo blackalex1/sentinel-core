@@ -1,6 +1,7 @@
 package matrix
 
 import (
+	"strconv"
 	"strings"
 	"github.com/blackalex1/sentinel-core/pkg/ast"
 )
@@ -10,12 +11,16 @@ type Feature string
 
 const (
 	FeaturePostQuantumTLS Feature = "post_quantum_tls" // X25519Kyber768 / ML-KEM
+	FeaturePinnedCertSHA256 Feature = "pinned_peer_cert_sha256"
 	FeatureReality        Feature = "reality"
 	FeatureFlowVision     Feature = "flow_vision" // xtls-rprx-vision
 	FeatureTUIC           Feature = "tuic_v5"
 	FeatureShadowTLS      Feature = "shadowtls"
 	FeatureHysteria2      Feature = "hysteria2"
 	FeatureSalamander     Feature = "salamander_obfs"
+	FeatureGeckoObfs      Feature = "gecko_obfs"
+	FeatureECH            Feature = "ech"
+	FeatureACME           Feature = "acme"
 	FeaturePortHopping    Feature = "port_hopping"
 	FeatureRuleSet        Feature = "rule_set_srs" // Sing-box 1.12+ binary rule sets
 	FeatureXHTTP          Feature = "xhttp_splithttp"
@@ -50,21 +55,35 @@ func GetCapabilities(core ast.TargetCore, version string) *CoreCapabilities {
 				ast.ProtoTrojan:      true,
 				ast.ProtoShadowsocks: true,
 				ast.ProtoWireGuard:   true,
-				ast.ProtoHysteria2:   true, // Supported via local loopback chain
+				ast.ProtoHysteria2:   true, // Supported via local loopback chain or native hysteria
+				"hysteria":           true,
 				ast.ProtoSocks:       true,
 				ast.ProtoHTTP:        true,
 				ast.ProtoDirect:      true,
+				"freedom":            true,
 				ast.ProtoBlock:       true,
+				"blackhole":          true,
+				ast.ProtoDokodemo:    true,
+				"tunnel":             true,
+				ast.ProtoTun:         true,
+				ast.ProtoLoopback:    true,
+				ast.ProtoMasque:      true,
+				ast.ProtoDNS:         true,
 			},
 			SupportedFeatures: map[Feature]bool{
-				FeaturePostQuantumTLS: true, // Xray supports X25519Kyber768 and PQ TLS
-				FeatureReality:        true,
-				FeatureFlowVision:     true,
-				FeatureXHTTP:          true,
-				FeatureHTTPUpgrade:    true,
-				FeatureMux:            true,
-				FeatureRouting:        true,
-				FeatureChainedInbound: true,
+				FeaturePostQuantumTLS:   true, // Xray supports X25519MLKEM768 / PQ TLS
+				FeaturePinnedCertSHA256: true, // Xray 26+ leaf cert SHA-256 pinning
+				FeatureECH:              true, // Xray 26+ TLS ECH
+				FeatureReality:          true,
+				FeatureFlowVision:       true,
+				FeatureSalamander:       true, // Xray 26+ Hysteria 2 finalmask.udp salamander
+				FeaturePortHopping:      true, // Xray 26.10+ udphop or start-port fallback
+				FeatureXHTTP:            true,
+				FeatureHTTPUpgrade:      true,
+				FeatureMux:              true,
+				FeatureRouting:          true,
+				FeatureChainedInbound:   true,
+				FeatureTun:              true,
 			},
 		}
 
@@ -77,23 +96,43 @@ func GetCapabilities(core ast.TargetCore, version string) *CoreCapabilities {
 				ast.ProtoVMess:       true,
 				ast.ProtoTrojan:      true,
 				ast.ProtoShadowsocks: true,
+				"ss":                 true,
 				ast.ProtoShadowTLS:   true,
 				ast.ProtoHysteria2:   true,
+				"hysteria":           true,
+				ast.ProtoHysteria1:   true,
 				ast.ProtoTUIC:        true,
+				ast.ProtoAnyTLS:      true,
+				ast.ProtoNaive:       true,
 				ast.ProtoWireGuard:   true,
+				"wg":                 true,
+				"warp":               true,
 				ast.ProtoSocks:       true,
+				"socks5":             true,
 				ast.ProtoHTTP:        true,
+				ast.ProtoMixed:       true,
+				ast.ProtoRedirect:    true,
+				ast.ProtoTProxy:      true,
+				ast.ProtoTun:         true,
 				ast.ProtoDirect:      true,
+				"freedom":            true,
 				ast.ProtoBlock:       true,
+				"blackhole":          true,
 			},
 			SupportedFeatures: map[Feature]bool{
-				FeaturePostQuantumTLS: false, // Standard Sing-box does not yet enable Kyber curves by default
-				FeatureReality:        true,
-				FeatureFlowVision:     true,
-				FeatureTUIC:           true,
-				FeatureShadowTLS:      true,
-				FeatureHysteria2:      true,
-				FeatureSalamander:     true,
+				FeaturePostQuantumTLS:   false, // Standard Sing-box does not yet enable Kyber curves by default
+				FeaturePinnedCertSHA256: true,  // Sing-box OutboundTLS certificate_public_key_sha256
+				FeatureReality:          true,
+				FeatureFlowVision:       true,
+				FeatureTUIC:             true,
+				FeatureShadowTLS:        true,
+				FeatureHysteria2:        true,
+				FeatureSalamander:       true,
+				FeatureGeckoObfs:        true,
+				FeatureECH:              true,
+				FeatureACME:             true,
+				FeaturePortHopping:      true,
+				FeatureHTTPUpgrade:      true,
 				FeatureRuleSet:        isV112OrNewer,
 				FeatureMux:            true,
 				FeatureClashAPI:       true,
@@ -112,12 +151,16 @@ func GetCapabilities(core ast.TargetCore, version string) *CoreCapabilities {
 				ast.ProtoBlock:     true,
 			},
 			SupportedFeatures: map[Feature]bool{
-				FeatureHysteria2:       true,
-				FeatureSalamander:      true,
-				FeaturePortHopping:     true,
-				FeatureRouting:        false, // Native Hysteria 2 client does not support routing table
-				FeatureChainedInbound: false, // Native Hysteria 2 client does not support chained inbounds
-				FeatureTun:            false,
+				FeatureHysteria2:        true,
+				FeaturePinnedCertSHA256: true,
+				FeatureSalamander:       true,
+				FeatureGeckoObfs:        true,
+				FeatureECH:              true,
+				FeatureACME:             true,
+				FeaturePortHopping:      true,
+				FeatureRouting:          false, // Native Hysteria 2 client does not support routing table
+				FeatureChainedInbound:   false, // Native Hysteria 2 client does not support chained inbounds
+				FeatureTun:              false,
 			},
 		}
 
@@ -149,12 +192,45 @@ func (c *CoreCapabilities) IsFeatureSupported(feat Feature) bool {
 	return c.SupportedFeatures[feat]
 }
 
-// Simple semver comparison helper
+func parseVersionParts(v string) []int {
+	clean := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(v)), "v")
+	if idx := strings.IndexAny(clean, "-+"); idx != -1 {
+		clean = clean[:idx]
+	}
+	rawParts := strings.Split(clean, ".")
+	parts := make([]int, 0, len(rawParts))
+	for _, p := range rawParts {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			n = 0
+		}
+		parts = append(parts, n)
+	}
+	return parts
+}
+
 func isVersionGe(actual, target string) bool {
 	if actual == "" {
 		return true // Default assume latest version if unspecified
 	}
-	actualClean := strings.TrimPrefix(actual, "v")
-	targetClean := strings.TrimPrefix(target, "v")
-	return actualClean >= targetClean
+	aParts := parseVersionParts(actual)
+	tParts := parseVersionParts(target)
+	maxLen := len(aParts)
+	if len(tParts) > maxLen {
+		maxLen = len(tParts)
+	}
+	for i := 0; i < maxLen; i++ {
+		av := 0
+		if i < len(aParts) {
+			av = aParts[i]
+		}
+		tv := 0
+		if i < len(tParts) {
+			tv = tParts[i]
+		}
+		if av != tv {
+			return av > tv
+		}
+	}
+	return true
 }

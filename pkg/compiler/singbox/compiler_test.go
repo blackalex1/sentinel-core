@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/blackalex1/sentinel-core/pkg/ast"
+	sboutbounds "github.com/blackalex1/sentinel-core/pkg/compiler/singbox/outbounds"
 )
 
 func TestSingboxCompiler_NilSpec(t *testing.T) {
@@ -36,13 +37,13 @@ func TestSingboxCompiler_NegotiationError(t *testing.T) {
 
 func TestSingboxCompiler_BuildSingBoxOutbound_Protocols(t *testing.T) {
 	// Nil node
-	_, err := BuildSingBoxOutbound(nil)
+	_, err := sboutbounds.Build(nil)
 	if err == nil {
 		t.Fatal("expected error for nil node in BuildSingBoxOutbound")
 	}
 
 	// Unsupported protocol
-	_, err = BuildSingBoxOutbound(&ast.ServerProfile{Protocol: "unsupported_proto"})
+	_, err = sboutbounds.Build(&ast.ServerProfile{Protocol: "unsupported_proto"})
 	if err == nil {
 		t.Fatal("expected error for unsupported protocol in BuildSingBoxOutbound")
 	}
@@ -63,7 +64,7 @@ func TestSingboxCompiler_BuildSingBoxOutbound_Protocols(t *testing.T) {
 		SNI:         "gateway.icloud.com",
 		Fingerprint: "chrome",
 	}
-	obVless, err := BuildSingBoxOutbound(vlessNode)
+	obVless, err := sboutbounds.Build(vlessNode)
 	if err != nil {
 		t.Fatalf("failed to build VLESS outbound: %v", err)
 	}
@@ -98,7 +99,7 @@ func TestSingboxCompiler_BuildSingBoxOutbound_Protocols(t *testing.T) {
 			"hop_interval": "45s",
 		},
 	}
-	obHy2, err := BuildSingBoxOutbound(hy2Node)
+	obHy2, err := sboutbounds.Build(hy2Node)
 	if err != nil {
 		t.Fatalf("failed to build Hysteria2 outbound: %v", err)
 	}
@@ -124,7 +125,7 @@ func TestSingboxCompiler_BuildSingBoxOutbound_Protocols(t *testing.T) {
 		Host:      "trojan.example.com",
 		SNI:       "trojan.example.com",
 	}
-	obTrojan, err := BuildSingBoxOutbound(trojanNode)
+	obTrojan, err := sboutbounds.Build(trojanNode)
 	if err != nil {
 		t.Fatalf("failed to build Trojan outbound: %v", err)
 	}
@@ -140,7 +141,7 @@ func TestSingboxCompiler_BuildSingBoxOutbound_Protocols(t *testing.T) {
 		Password: "sspassword",
 		Cipher:   "aes-128-gcm",
 	}
-	obSS, err := BuildSingBoxOutbound(ssNode)
+	obSS, err := sboutbounds.Build(ssNode)
 	if err != nil || obSS["method"] != "aes-128-gcm" {
 		t.Errorf("unexpected ss outbound: %+v", obSS)
 	}
@@ -154,7 +155,7 @@ func TestSingboxCompiler_BuildSingBoxOutbound_Protocols(t *testing.T) {
 		ShadowTLSPassword: "stls-password",
 		ShadowTLSSNI:     "gateway.icloud.com",
 	}
-	obStls, err := BuildSingBoxOutbound(shadowTlsNode)
+	obStls, err := sboutbounds.Build(shadowTlsNode)
 	if err != nil || obStls["type"] != "shadowtls" || obStls["version"] != 3 {
 		t.Errorf("unexpected shadowtls outbound: %+v", obStls)
 	}
@@ -171,7 +172,7 @@ func TestSingboxCompiler_BuildSingBoxOutbound_Protocols(t *testing.T) {
 		ZeroRTTHandshake:  true,
 		SNI:               "tuic.example.com",
 	}
-	obTuic, err := BuildSingBoxOutbound(tuicNode)
+	obTuic, err := sboutbounds.Build(tuicNode)
 	if err != nil || obTuic["type"] != "tuic" || obTuic["congestion_control"] != "bbr" || obTuic["zero_rtt_handshake"] != true {
 		t.Errorf("unexpected tuic outbound: %+v", obTuic)
 	}
@@ -186,7 +187,7 @@ func TestSingboxCompiler_BuildSingBoxOutbound_Protocols(t *testing.T) {
 		Path:      "/httpupgrade-path",
 		Host:      "vmess.example.com",
 	}
-	obVmess, err := BuildSingBoxOutbound(vmessNode)
+	obVmess, err := sboutbounds.Build(vmessNode)
 	if err != nil || obVmess["type"] != "vmess" {
 		t.Errorf("unexpected vmess outbound: %+v", obVmess)
 	}
@@ -207,17 +208,17 @@ func TestSingboxCompiler_BuildSingBoxOutbound_Protocols(t *testing.T) {
 		MTU:           1420,
 		ReservedBytes: []int{0, 0, 0},
 	}
-	obWg, err := BuildSingBoxOutbound(wgNode)
+	obWg, err := sboutbounds.Build(wgNode)
 	if err != nil || obWg["type"] != "wireguard" || obWg["mtu"] != 1420 {
 		t.Errorf("unexpected wireguard outbound: %+v", obWg)
 	}
 
 	// 9. Direct & Block
-	obDirect, err := BuildSingBoxOutbound(&ast.ServerProfile{Protocol: ast.ProtoDirect})
+	obDirect, err := sboutbounds.Build(&ast.ServerProfile{Protocol: ast.ProtoDirect})
 	if err != nil || obDirect["type"] != "direct" {
 		t.Errorf("unexpected direct outbound: %+v", obDirect)
 	}
-	obBlock, err := BuildSingBoxOutbound(&ast.ServerProfile{Protocol: ast.ProtoBlock})
+	obBlock, err := sboutbounds.Build(&ast.ServerProfile{Protocol: ast.ProtoBlock})
 	if err != nil || obBlock["type"] != "block" {
 		t.Errorf("unexpected block outbound: %+v", obBlock)
 	}
@@ -1142,8 +1143,8 @@ func TestCompile_BlockIPv6Rule(t *testing.T) {
 	if !strings.Contains(cfg, `"ip_version": 6`) {
 		t.Errorf("expected ip_version: 6 in compiled config, got: %s", cfg)
 	}
-	if !strings.Contains(cfg, `"outbound": "block"`) {
-		t.Errorf("expected outbound: block in compiled config, got: %s", cfg)
+	if !strings.Contains(cfg, `"action": "reject"`) {
+		t.Errorf("expected action: reject in compiled config, got: %s", cfg)
 	}
 }
 
@@ -1461,7 +1462,7 @@ func TestSingboxCompiler_BitTorrentSplitAndCombinedProtocol(t *testing.T) {
 		if hasProto && len(protos) == 1 && protos[0] == "bittorrent" && !hasExact && !hasKW && !hasSuffix {
 			foundBTProtoOnly = true
 		}
-		if !hasProto && hasExact && hasKW {
+		if !hasProto && hasSuffix && hasKW {
 			foundBTDomainOnly = true
 		}
 		if hasProto && len(protos) == 1 && protos[0] == "quic" && hasSuffix {
@@ -1532,5 +1533,347 @@ func TestSingboxCompiler_DisabledRulesSkipped(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestSingboxCompiler_RegressionFixes(t *testing.T) {
+	c := NewCompiler()
+	spec := &ast.ConfigSpec{
+		TargetCore:  ast.CoreSingBox,
+		CoreVersion: "1.14.0",
+		ServerNode: &ast.ServerProfile{
+			Name:      "proxy-out",
+			Protocol:  ast.ProtoVLESS,
+			Address:   "vpn.example.com",
+			Port:      443,
+			UUID:      "11111111-1111-1111-1111-111111111111",
+			Security:  ast.SecurityTLS,
+			SNI:       "vpn.example.com",
+		},
+		ClientInbound: &ast.ClientInboundSpec{
+			Mode:         ast.InboundModeSystemProxy,
+			HTTPPort:     10809,
+			AuthEnabled:  true,
+			AuthUsername: "alice",
+			AuthPassword: "secret",
+		},
+		Routing: &ast.RoutingSpec{
+			DefaultAction: ast.ActionDirect,
+			Rules: []ast.RoutingRule{
+				{
+					Action:           ast.ActionProxy,
+					OutboundTag:      "proxy",
+					Domains:          []string{"domain:example.org", "full:exact.example.org"},
+					IPs:              []string{"1.2.3.4/32", "::/0"},
+					PackageUIDs:      []string{"1001", "1002"},
+					NetworkProtocols: []string{"tcp", "udp"},
+				},
+			},
+		},
+	}
+
+	cfg, _, err := c.Compile(spec)
+	if err != nil {
+		t.Fatalf("compile failed: %v", err)
+	}
+
+	var parsed map[string]interface{}
+	if err := json.Unmarshal([]byte(cfg), &parsed); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+
+	route := parsed["route"].(map[string]interface{})
+	if final, _ := route["final"].(string); final != "direct" {
+		t.Errorf("expected route.final='direct' for DefaultAction Direct, got %q", final)
+	}
+
+	// Verify HTTP inbound auth
+	var foundHTTPAuth bool
+	for _, ibRaw := range parsed["inbounds"].([]interface{}) {
+		ib := ibRaw.(map[string]interface{})
+		if ib["tag"] == "http-in" {
+			users, ok := ib["users"].([]interface{})
+			if ok && len(users) == 1 {
+				foundHTTPAuth = true
+			}
+		}
+	}
+	if !foundHTTPAuth {
+		t.Errorf("expected auth users on http-in inbound, got %v", parsed["inbounds"])
+	}
+
+	// Verify rules: domain_suffix, domain, numeric user_id, resolved proxy tag, separated ::/0 ip_version:6
+	var foundSuffix, foundFull, foundUIDs, foundIPv6Wildcard, foundResolvedTag bool
+	for _, rRaw := range route["rules"].([]interface{}) {
+		rm := rRaw.(map[string]interface{})
+		if ds, ok := rm["domain_suffix"].([]interface{}); ok {
+			for _, d := range ds {
+				if d == "example.org" {
+					foundSuffix = true
+				}
+			}
+		}
+		if dm, ok := rm["domain"].([]interface{}); ok {
+			for _, d := range dm {
+				if d == "exact.example.org" {
+					foundFull = true
+				}
+			}
+		}
+		if uids, ok := rm["user_id"].([]interface{}); ok && len(uids) == 2 {
+			foundUIDs = true
+		}
+		if ipv, ok := rm["ip_version"].(float64); ok && ipv == 6 {
+			foundIPv6Wildcard = true
+			if _, hasCidr := rm["ip_cidr"]; hasCidr {
+				t.Errorf("ip_version:6 wildcard rule should not share ip_cidr: %v", rm)
+			}
+		}
+		if ob, ok := rm["outbound"].(string); ok && ob == "proxy-out" {
+			foundResolvedTag = true
+		}
+		if ob, ok := rm["outbound"].(string); ok && ob == "proxy" {
+			t.Errorf("abstract 'proxy' tag should have been resolved to 'proxy-out'")
+		}
+	}
+	if !foundSuffix || !foundFull || !foundUIDs || !foundIPv6Wildcard || !foundResolvedTag {
+		t.Errorf("missing expected rule fields: suffix=%v full=%v uids=%v ipv6=%v resolvedTag=%v rules=%v",
+			foundSuffix, foundFull, foundUIDs, foundIPv6Wildcard, foundResolvedTag, route["rules"])
+	}
+
+	// Verify Global Proxy does NOT emit .ru direct DNS rule
+	globalSpec := &ast.ConfigSpec{
+		TargetCore:  ast.CoreSingBox,
+		CoreVersion: "1.14.0",
+		ServerNode: &ast.ServerProfile{
+			ID:       "proxy-out",
+			Protocol: ast.ProtoVLESS,
+			Address:  "vpn.example.com",
+			Port:     443,
+			UUID:     "11111111-1111-1111-1111-111111111111",
+		},
+		DNS:     &ast.DNSSpec{Servers: []string{"1.1.1.1"}},
+		Routing: &ast.RoutingSpec{DefaultAction: ast.ActionProxy},
+	}
+	globalCfg, _, err := c.Compile(globalSpec)
+	if err != nil {
+		t.Fatalf("global compile failed: %v", err)
+	}
+	if strings.Contains(globalCfg, `"xn--p1ai"`) {
+		t.Errorf("global proxy config should not force .ru/.xn--p1ai DNS direct:\n%s", globalCfg)
+	}
+}
+
+func TestSingboxCompiler_WorkDirAndPathSafety(t *testing.T) {
+	c := NewCompiler()
+
+	// 1. Valid Unix WorkDir resolves cache.db and rules/<tag>.srs cleanly
+	unixSpec := &ast.ConfigSpec{
+		TargetCore:  ast.CoreSingBox,
+		CoreVersion: "1.14.0",
+		WorkDir:     "/var/lib/sentinel/singbox",
+		Routing: &ast.RoutingSpec{
+			Rules: []ast.RoutingRule{
+				{Action: ast.ActionDirect, Domains: []string{"geosite:ru"}},
+			},
+		},
+	}
+	cfgUnix, _, err := c.Compile(unixSpec)
+	if err != nil {
+		t.Fatalf("Compile with valid Unix WorkDir failed: %v", err)
+	}
+	if !strings.Contains(cfgUnix, `"path": "/var/lib/sentinel/singbox/cache.db"`) {
+		t.Errorf("expected cache_file.path under Unix WorkDir, got:\n%s", cfgUnix)
+	}
+	if !strings.Contains(cfgUnix, `"initial_path": "/var/lib/sentinel/singbox/rules/geosite-ru.srs"`) {
+		t.Errorf("expected initial_path under Unix WorkDir, got:\n%s", cfgUnix)
+	}
+
+	// 2. Valid Windows WorkDir preserves Windows backslash separators
+	winSpec := &ast.ConfigSpec{
+		TargetCore:  ast.CoreSingBox,
+		CoreVersion: "1.14.0",
+		WorkDir:     `C:\ProgramData\Sentinel\sb`,
+		Routing: &ast.RoutingSpec{
+			Rules: []ast.RoutingRule{
+				{Action: ast.ActionDirect, Domains: []string{"geosite:ru"}},
+			},
+		},
+	}
+	cfgWin, _, err := c.Compile(winSpec)
+	if err != nil {
+		t.Fatalf("Compile with valid Windows WorkDir failed: %v", err)
+	}
+	if !strings.Contains(cfgWin, `cache.db`) || !strings.Contains(cfgWin, `rules\\geosite-ru.srs`) {
+		t.Errorf("expected Windows paths under WorkDir, got:\n%s", cfgWin)
+	}
+
+	// 3. Reject unsafe WorkDir values (relative, traversal, UNC)
+	for _, badDir := range []string{"relative/dir", "/var/../etc", `\\attacker\share\sb`, "/tmp\x00evil"} {
+		badSpec := &ast.ConfigSpec{
+			TargetCore: ast.CoreSingBox,
+			WorkDir:    badDir,
+		}
+		if _, _, err := c.Compile(badSpec); err == nil {
+			t.Errorf("expected WorkDir %q to be rejected", badDir)
+		}
+	}
+
+	// 4. Reject unsafe rule-set tag traversal
+	badTagSpec := &ast.ConfigSpec{
+		TargetCore:  ast.CoreSingBox,
+		CoreVersion: "1.14.0",
+		WorkDir:     "/var/lib/sentinel/sb",
+		Routing: &ast.RoutingSpec{
+			Rules: []ast.RoutingRule{
+				{Action: ast.ActionBlock, Domains: []string{"geosite:../../etc/passwd"}},
+			},
+		},
+	}
+	if _, _, err := c.Compile(badTagSpec); err == nil {
+		t.Errorf("expected unsafe geosite tag traversal to be rejected")
+	}
+}
+
+func TestSingboxCompiler_FakeIPAndFindProcess(t *testing.T) {
+	c := NewCompiler()
+
+	// 1. FakeIP enabled with custom IPv4 + IPv6 range & SystemProxy ProcessNames enables find_process
+	spec := &ast.ConfigSpec{
+		TargetCore:  ast.CoreSingBox,
+		CoreVersion: "1.14.0",
+		ClientInbound: &ast.ClientInboundSpec{
+			Mode:      ast.InboundModeSystemProxy,
+			SocksPort: 10808,
+		},
+		ServerNode: &ast.ServerProfile{
+			Name:     "proxy-out",
+			Protocol: ast.ProtoVLESS,
+			Address:  "203.0.113.10",
+			Port:     443,
+			UUID:     "11111111-1111-1111-1111-111111111111",
+		},
+		DNS: &ast.DNSSpec{
+			RemoteServer: "https://1.1.1.1/dns-query",
+			DirectServer: "8.8.8.8",
+			Strategy:     "prefer_ipv4",
+			FakeIP:       true,
+			FakeIPRange:  "10.250.0.0/16, fc00::/18",
+		},
+		Routing: &ast.RoutingSpec{
+			Rules: []ast.RoutingRule{
+				{Action: ast.ActionDirect, Domains: []string{"geosite:ru"}},
+				{Action: ast.ActionProxy, ProcessNames: []string{"chrome.exe"}},
+			},
+		},
+	}
+
+	cfgStr, _, err := c.Compile(spec)
+	if err != nil {
+		t.Fatalf("Compile with FakeIP + ProcessNames failed: %v", err)
+	}
+
+	var parsed map[string]interface{}
+	if err := json.Unmarshal([]byte(cfgStr), &parsed); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+
+	route, _ := parsed["route"].(map[string]interface{})
+	if fp, _ := route["find_process"].(bool); !fp {
+		t.Errorf("expected route.find_process=true for system_proxy with ProcessNames rule, got: %v", route["find_process"])
+	}
+
+	dnsCfg, _ := parsed["dns"].(map[string]interface{})
+	if _, hasIC := dnsCfg["independent_cache"]; hasIC {
+		t.Errorf("expected deprecated dns.independent_cache to be omitted on Sing-box 1.14+, got: %v", dnsCfg["independent_cache"])
+	}
+	servers, _ := dnsCfg["servers"].([]interface{})
+	foundFakeIPSrv := false
+	for _, item := range servers {
+		s, _ := item.(map[string]interface{})
+		if s["tag"] == "dns-fakeip" && s["type"] == "fakeip" && s["inet4_range"] == "10.250.0.0/16" && s["inet6_range"] == "fc00::/18" {
+			foundFakeIPSrv = true
+		}
+	}
+	if !foundFakeIPSrv {
+		t.Errorf("expected dns-fakeip server with inet4_range and inet6_range, got: %+v", servers)
+	}
+	dnsRules, _ := dnsCfg["rules"].([]interface{})
+	if len(dnsRules) < 2 {
+		t.Fatalf("expected at least 2 DNS rules (.ru direct + fakeip), got: %+v", dnsRules)
+	}
+	lastRule, _ := dnsRules[len(dnsRules)-1].(map[string]interface{})
+	if lastRule["server"] != "dns-fakeip" {
+		t.Errorf("expected final fakeip rule last so direct rules match first, got: %+v", dnsRules)
+	}
+
+	// 2. Default FakeIPRange falls back to 198.18.0.0/15, MobileVpn omits find_process
+	mobileSpec := &ast.ConfigSpec{
+		TargetCore:  ast.CoreSingBox,
+		CoreVersion: "1.14.0",
+		ClientInbound: &ast.ClientInboundSpec{
+			Mode:      ast.InboundModeMobileVpn,
+			SocksPort: 10808,
+		},
+		ServerNode: spec.ServerNode,
+		DNS: &ast.DNSSpec{
+			RemoteServer: "1.1.1.1",
+			DirectServer: "8.8.8.8",
+			Strategy:     "ipv4_only",
+			FakeIP:       true,
+		},
+		Routing: &ast.RoutingSpec{
+			Rules: []ast.RoutingRule{
+				{Action: ast.ActionProxy, ProcessNames: []string{"chrome.exe"}},
+			},
+		},
+	}
+	mobileCfg, _, err := c.Compile(mobileSpec)
+	if err != nil {
+		t.Fatalf("mobile compile failed: %v", err)
+	}
+	if !strings.Contains(mobileCfg, `"inet4_range": "198.18.0.0/15"`) {
+		t.Errorf("expected default 198.18.0.0/15 inet4_range, got:\n%s", mobileCfg)
+	}
+	if strings.Contains(mobileCfg, `"find_process"`) {
+		t.Errorf("expected find_process omitted for mobile_vpn, got:\n%s", mobileCfg)
+	}
+}
+
+func TestCompile_SingBoxChainStripsStaleInheritedDetour(t *testing.T) {
+	c := NewCompiler()
+	spec := &ast.ConfigSpec{
+		TargetCore: ast.CoreSingBox,
+		ChainNodes: []*ast.ServerProfile{
+			{
+				Name:        "Entry",
+				Protocol:    ast.ProtoVLESS,
+				Address:     "198.51.100.1",
+				Port:        443,
+				UUID:        "11111111-1111-4111-8111-111111111111",
+				Detour:      "stale-detour",
+				DialerProxy: "stale-dialer",
+				Extra:       map[string]interface{}{"detour": "stale-extra"},
+			},
+			{
+				Name:     "Exit",
+				Protocol: ast.ProtoTrojan,
+				Address:  "203.0.113.2",
+				Port:     443,
+				Password: "pw",
+				Security: ast.SecurityTLS,
+				SNI:      "exit.example.com",
+			},
+		},
+	}
+	cfg, _, err := c.Compile(spec)
+	if err != nil {
+		t.Fatalf("Sing-box ChainNodes compile failed: %v", err)
+	}
+	if strings.Contains(cfg, "stale-detour") || strings.Contains(cfg, "stale-dialer") || strings.Contains(cfg, "stale-extra") {
+		t.Fatalf("ChainNodes[0] must not retain stale detour/dialerProxy:\n%s", cfg)
+	}
+	if !strings.Contains(cfg, `"detour": "chain-1-Entry"`) {
+		t.Fatalf("expected hop 2 detour pointing to chain-1-Entry:\n%s", cfg)
 	}
 }

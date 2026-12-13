@@ -73,6 +73,7 @@ type ClientRiskTracker struct {
 	onCompromised []CompromiseCallback
 	eventBus      *events.EventBus
 	stopDecay     chan struct{}
+	stopOnce      sync.Once
 }
 
 // NewClientRiskTracker creates a new risk tracking engine.
@@ -102,6 +103,24 @@ func (t *ClientRiskTracker) OnCompromised(cb CompromiseCallback) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.onCompromised = append(t.onCompromised, cb)
+}
+
+func cloneRiskProfile(p *ClientRiskProfile) *ClientRiskProfile {
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	if p.ProbedPorts != nil {
+		cp.ProbedPorts = make(map[int]time.Time, len(p.ProbedPorts))
+		for k, v := range p.ProbedPorts {
+			cp.ProbedPorts[k] = v
+		}
+	}
+	if p.Incidents != nil {
+		cp.Incidents = make([]ThreatIncident, len(p.Incidents))
+		copy(cp.Incidents, p.Incidents)
+	}
+	return &cp
 }
 
 // RecordIncident adds a violation and recalculates the client's risk posture.
@@ -138,6 +157,7 @@ func (t *ClientRiskTracker) RecordIncident(clientID, threatType, target, desc st
 		Description: desc,
 	}
 
+	profile.LastViolation = now
 	profile.RiskScore += scoreDelta
 	profile.Incidents = append(profile.Incidents, incident)
 	if len(profile.Incidents) > 100 {
@@ -163,24 +183,25 @@ func (t *ClientRiskTracker) RecordIncident(clientID, threatType, target, desc st
 		callbacksToRun = append(callbacksToRun, t.onCompromised...)
 		shouldAlert = true
 	}
+	profileSnapshot := cloneRiskProfile(profile)
 	t.mu.Unlock()
 
 	for _, cb := range callbacksToRun {
-		cb(profile, incident)
+		cb(profileSnapshot, incident)
 	}
 
 	if shouldAlert && t.eventBus != nil {
 		t.eventBus.Publish(events.SentinelEvent{
-			Category:       events.CategoryThreatBlocked,
-			Severity:       events.SeverityFatal,
-			Code:           events.CodeThreatAppIsolated,
-			Message:        fmt.Sprintf("🚨 Client '%s' FLAGGED AS COMPROMISED! (Score: %d/%d). Incident: %s (%s)", clientID, profile.RiskScore, t.cfg.CompromiseThreshold, threatType, desc),
-			Timestamp:      now.Unix(),
+			Category:        events.CategoryThreatBlocked,
+			Severity:        events.SeverityFatal,
+			Code:            events.CodeThreatAppIsolated,
+			Message:         fmt.Sprintf("🚨 Client '%s' FLAGGED AS COMPROMISED! (Score: %d/%d). Incident: %s (%s)", clientID, profileSnapshot.RiskScore, t.cfg.CompromiseThreshold, threatType, desc),
+			Timestamp:       now.Unix(),
 			SuggestedAction: events.ActionNone,
 		})
 	}
 
-	return profile
+	return profileSnapshot
 }
 
 // IsCompromisedOrQuarantined returns true if the client is currently isolated.
@@ -221,7 +242,10 @@ func (t *ClientRiskTracker) GetProfile(clientID string) (*ClientRiskProfile, boo
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	p, exists := t.profiles[clientID]
-	return p, exists
+	if !exists {
+		return nil, false
+	}
+	return cloneRiskProfile(p), true
 }
 
 // GetAllProfiles returns snapshots of all tracked client risk profiles.
@@ -230,7 +254,7 @@ func (t *ClientRiskTracker) GetAllProfiles() []*ClientRiskProfile {
 	defer t.mu.RUnlock()
 	var res []*ClientRiskProfile
 	for _, p := range t.profiles {
-		res = append(res, p)
+		res = append(res, cloneRiskProfile(p))
 	}
 	return res
 }
@@ -250,11 +274,9 @@ func (t *ClientRiskTracker) ResetClientScore(clientID string) {
 
 // Stop cleanly terminates the background decay routine.
 func (t *ClientRiskTracker) Stop() {
-	select {
-	case <-t.stopDecay:
-	default:
+	t.stopOnce.Do(func() {
 		close(t.stopDecay)
-	}
+	})
 }
 
 func (t *ClientRiskTracker) startDecayLoop() {

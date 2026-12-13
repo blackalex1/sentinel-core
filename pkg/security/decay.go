@@ -4,21 +4,29 @@ import (
 	"time"
 )
 
-// Stop halts background tasks.
+// Stop halts background tasks safely and idempotently.
 func (e *UnifiedSecurityEngine) Stop() {
-	if e.decayTicker != nil {
-		e.decayTicker.Stop()
-	}
-	close(e.stopChan)
+	e.stopOnce.Do(func() {
+		if e.decayTicker != nil {
+			e.decayTicker.Stop()
+		}
+		close(e.stopChan)
+	})
 }
 
 func (e *UnifiedSecurityEngine) decayWorker() {
-	ticker := time.NewTicker(10 * time.Second)
-	defer ticker.Stop()
+	var ch <-chan time.Time
+	if e.decayTicker != nil {
+		ch = e.decayTicker.C
+	} else {
+		fallbackTicker := time.NewTicker(10 * time.Second)
+		defer fallbackTicker.Stop()
+		ch = fallbackTicker.C
+	}
 
 	for {
 		select {
-		case <-ticker.C:
+		case <-ch:
 			e.runDecayStep(time.Now())
 		case <-e.stopChan:
 			return
@@ -36,6 +44,11 @@ func (e *UnifiedSecurityEngine) runDecayStep(now time.Time) {
 		for id, b := range e.bannedEntities {
 			if now.Sub(b.BlockedAt) > ttl {
 				delete(e.bannedEntities, id)
+				if p, exists := e.profiles[id]; exists && p != nil {
+					p.RiskScore = 0
+					p.ThreatCount = 0
+					p.RecentAttempts = nil
+				}
 			}
 		}
 	}

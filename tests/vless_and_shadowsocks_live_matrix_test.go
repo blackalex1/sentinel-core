@@ -184,7 +184,8 @@ func TestLiveMatrix_VLESS_WS_TLS(t *testing.T) {
 }
 
 func TestLiveMatrix_VLESS_Plain_NoTLS(t *testing.T) {
-	raw := "vless://a1b2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d@198.51.100.60:8080?type=tcp&security=none#VLESS-Plain-Direct"
+	// Xray 26.11+ allows unencrypted VLESS only for private IPs or domains.
+	raw := "vless://a1b2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d@10.0.0.60:8080?type=tcp&security=none#VLESS-Plain-Direct"
 	profile, err := parser.ParseURI(raw)
 	if err != nil {
 		t.Fatalf("URI parse failed: %v", err)

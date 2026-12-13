@@ -70,3 +70,40 @@ func TestDecay_LifecycleAndDecayStep(t *testing.T) {
 		t.Errorf("expected floor-profile RiskScore=0 ThreatCount=0, got: %+v", floor)
 	}
 }
+
+func TestDecay_UnbanResetsCountersAndStopOnce(t *testing.T) {
+	engine := NewUnifiedSecurityEngine(50 * time.Millisecond)
+	engine.Stop()
+	engine.Stop() // must not panic on repeated Stop
+
+	engine.ConfigurePolicy(SecurityPolicyConfig{
+		Mode:               ModeThresholdBlock,
+		AutoUnblockMinutes: 15,
+	})
+	engine.BanEntity("client-unban", ThreatCoreBlocked, "ttl test")
+
+	now := time.Now()
+	engine.mu.Lock()
+	engine.bannedEntities["client-unban"].BlockedAt = now.Add(-20 * time.Minute)
+	engine.profiles["client-unban"] = &entitySecurityProfile{
+		CallerID:    "client-unban",
+		RiskScore:   80,
+		ThreatCount: 5,
+		LastSeen:    now,
+	}
+	engine.mu.Unlock()
+
+	engine.runDecayStep(now)
+
+	engine.mu.RLock()
+	_, stillBanned := engine.bannedEntities["client-unban"]
+	prof := engine.profiles["client-unban"]
+	engine.mu.RUnlock()
+
+	if stillBanned {
+		t.Errorf("expected expired ban for client-unban to be cleared")
+	}
+	if prof != nil && (prof.RiskScore != 0 || prof.ThreatCount != 0) {
+		t.Errorf("expected unbanned client counters reset to 0, got RiskScore=%d ThreatCount=%d", prof.RiskScore, prof.ThreatCount)
+	}
+}

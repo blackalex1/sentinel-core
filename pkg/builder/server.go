@@ -3,7 +3,7 @@ package builder
 import (
 	"fmt"
 	"github.com/blackalex1/sentinel-core/pkg/ast"
-	"github.com/blackalex1/sentinel-core/pkg/compiler/hysteria"
+	hyserver "github.com/blackalex1/sentinel-core/pkg/compiler/hysteria/server"
 	"github.com/blackalex1/sentinel-core/pkg/compiler/singbox"
 	"github.com/blackalex1/sentinel-core/pkg/compiler/xray"
 )
@@ -64,7 +64,7 @@ func BuildServerConfigFromSpec(spec *ast.ConfigSpec) (string, error) {
 		if len(spec.ServerInbounds) == 0 {
 			return "", fmt.Errorf("at least one server inbound required for hysteria2")
 		}
-		sc := hysteria.NewServerCompiler()
+		sc := hyserver.NewCompiler()
 		// If routing rules exist and are enabled, forward traffic to local Xray SOCKS5 port (20808)
 		forwardPort := 0
 		if spec.Routing != nil {
@@ -75,7 +75,7 @@ func BuildServerConfigFromSpec(spec *ast.ConfigSpec) (string, error) {
 				}
 			}
 		}
-		return sc.CompileServerWithDNS(spec.ServerInbounds[0], forwardPort, spec.DNS, spec.LogLevel)
+		return sc.CompileServerWithOptions(spec.ServerInbounds[0], forwardPort, spec.DNS, spec.StrictMode, spec.LogLevel)
 	}
 
 	if targetCore == ast.CoreXray {

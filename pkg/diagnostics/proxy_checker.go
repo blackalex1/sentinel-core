@@ -1,12 +1,16 @@
 package diagnostics
 
 import (
+	"bufio"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +31,11 @@ type ProxyBatchResult struct {
 
 // CheckSocks5Direct performs high-performance RFC 1928 SOCKS5 handshake and HTTP/TLS probe
 func CheckSocks5Direct(proxyHostPort, targetHost string, targetPort int, useTLS bool, timeout time.Duration) (bool, float64, error) {
+	return CheckSocks5DirectWithAuth(proxyHostPort, "", "", targetHost, targetPort, useTLS, timeout)
+}
+
+// CheckSocks5DirectWithAuth performs SOCKS5 handshake (RFC 1928 / RFC 1929 auth) and HTTP/TLS probe
+func CheckSocks5DirectWithAuth(proxyHostPort, username, password, targetHost string, targetPort int, useTLS bool, timeout time.Duration) (bool, float64, error) {
 	start := time.Now()
 	conn, err := net.DialTimeout("tcp", proxyHostPort, timeout)
 	if err != nil {
@@ -35,15 +44,46 @@ func CheckSocks5Direct(proxyHostPort, targetHost string, targetPort int, useTLS 
 	defer closeQuietly(conn)
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 
-	// 1. SOCKS5 greeting (no auth)
-	if _, err := conn.Write([]byte{0x05, 0x01, 0x00}); err != nil {
-		return false, 0, err
+	// 1. SOCKS5 greeting (no auth, plus user/pass if credentials are supplied)
+	if username != "" || password != "" {
+		if _, err := conn.Write([]byte{0x05, 0x02, 0x00, 0x02}); err != nil {
+			return false, 0, err
+		}
+	} else {
+		if _, err := conn.Write([]byte{0x05, 0x01, 0x00}); err != nil {
+			return false, 0, err
+		}
 	}
 	authResp := make([]byte, 2)
 	if _, err := io.ReadFull(conn, authResp); err != nil {
 		return false, 0, err
 	}
-	if authResp[0] != 0x05 || authResp[1] != 0x00 {
+	if authResp[0] != 0x05 {
+		return false, 0, fmt.Errorf("socks5 invalid version: %v", authResp[0])
+	}
+	if authResp[1] == 0x02 {
+		if username == "" && password == "" {
+			return false, 0, fmt.Errorf("socks5 server requires authentication")
+		}
+		if len(username) > 255 || len(password) > 255 {
+			return false, 0, fmt.Errorf("socks5 credentials too long")
+		}
+		authReq := make([]byte, 0, 3+len(username)+len(password))
+		authReq = append(authReq, 0x01, byte(len(username)))
+		authReq = append(authReq, []byte(username)...)
+		authReq = append(authReq, byte(len(password)))
+		authReq = append(authReq, []byte(password)...)
+		if _, err := conn.Write(authReq); err != nil {
+			return false, 0, err
+		}
+		upResp := make([]byte, 2)
+		if _, err := io.ReadFull(conn, upResp); err != nil {
+			return false, 0, err
+		}
+		if upResp[1] != 0x00 {
+			return false, 0, fmt.Errorf("socks5 username/password auth rejected: 0x%02x", upResp[1])
+		}
+	} else if authResp[1] != 0x00 {
 		return false, 0, fmt.Errorf("socks5 auth rejected: %v", authResp)
 	}
 
@@ -117,7 +157,77 @@ func CheckSocks5Direct(proxyHostPort, targetHost string, targetPort int, useTLS 
 	return true, latency, nil
 }
 
-// CheckVLESSRealityProbe checks TCP & TLS/Reality handshake responsiveness for VLESS/Reality or Trojan/Hysteria nodes
+// CheckHTTPProxyDirect performs an HTTP CONNECT tunnel probe against HTTP/HTTPS proxies
+func CheckHTTPProxyDirect(proxyHostPort, username, password, targetHost string, targetPort int, proxyTLS, targetTLS bool, timeout time.Duration) (bool, float64, error) {
+	start := time.Now()
+	rawConn, err := net.DialTimeout("tcp", proxyHostPort, timeout)
+	if err != nil {
+		return false, 0, err
+	}
+	var conn net.Conn = rawConn
+	if proxyTLS {
+		host, _, splitErr := net.SplitHostPort(proxyHostPort)
+		if splitErr != nil {
+			host = proxyHostPort
+		}
+		tlsConn := tls.Client(rawConn, &tls.Config{
+			ServerName: host,
+			MinVersion: tls.VersionTLS12,
+		})
+		_ = tlsConn.SetDeadline(time.Now().Add(timeout))
+		if err := tlsConn.Handshake(); err != nil {
+			closeQuietly(rawConn)
+			return false, 0, err
+		}
+		conn = tlsConn
+	}
+	defer closeQuietly(conn)
+	_ = conn.SetDeadline(time.Now().Add(timeout))
+
+	targetAddr := net.JoinHostPort(targetHost, fmt.Sprintf("%d", targetPort))
+	var reqBuilder strings.Builder
+	fmt.Fprintf(&reqBuilder, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n", targetAddr, targetAddr)
+	if username != "" || password != "" {
+		creds := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
+		fmt.Fprintf(&reqBuilder, "Proxy-Authorization: Basic %s\r\n", creds)
+	}
+	reqBuilder.WriteString("Connection: keep-alive\r\n\r\n")
+	if _, err := conn.Write([]byte(reqBuilder.String())); err != nil {
+		return false, 0, err
+	}
+
+	br := bufio.NewReader(conn)
+	statusLine, err := br.ReadString('\n')
+	if err != nil {
+		return false, 0, err
+	}
+	if !strings.Contains(statusLine, " 200") {
+		return false, 0, fmt.Errorf("http proxy CONNECT rejected: %s", strings.TrimSpace(statusLine))
+	}
+	for {
+		hdrLine, err := br.ReadString('\n')
+		if err != nil {
+			return false, 0, err
+		}
+		if hdrLine == "\r\n" || hdrLine == "\n" {
+			break
+		}
+	}
+
+	if targetTLS {
+		tlsConn := tls.Client(conn, &tls.Config{
+			ServerName: targetHost,
+			MinVersion: tls.VersionTLS12,
+		})
+		if err := tlsConn.Handshake(); err != nil {
+			return false, 0, err
+		}
+		defer closeQuietly(tlsConn)
+	}
+	return true, float64(time.Since(start).Microseconds()) / 1000.0, nil
+}
+
+// CheckVLESSRealityProbe checks TCP/UDP & TLS/Reality handshake responsiveness for VLESS/Reality, Trojan, Hysteria2, TUIC, WireGuard, or SS nodes
 func CheckVLESSRealityProbe(profile *ast.ServerProfile, timeout time.Duration) (bool, float64, error) {
 	if profile == nil || profile.Address == "" || profile.Port <= 0 {
 		return false, 0, fmt.Errorf("invalid server profile")
@@ -125,6 +235,33 @@ func CheckVLESSRealityProbe(profile *ast.ServerProfile, timeout time.Duration) (
 
 	addr := net.JoinHostPort(profile.Address, fmt.Sprintf("%d", profile.Port))
 	start := time.Now()
+	protoLower := strings.ToLower(string(profile.Protocol))
+
+	// Pure UDP/QUIC protocols (Hysteria2, TUIC, WireGuard) must NOT be probed via TCP Dial.
+	if protoLower == "hysteria2" || protoLower == "hy2" || protoLower == "tuic" || protoLower == "wireguard" || protoLower == "wg" {
+		udpConn, err := net.DialTimeout("udp", addr, timeout)
+		if err != nil {
+			return false, 0, err
+		}
+		defer closeQuietly(udpConn)
+		_ = udpConn.SetDeadline(time.Now().Add(timeout))
+		// Send minimal non-empty UDP datagram; closed ports return ICMP port-unreachable on Read/Write.
+		probe := make([]byte, 32)
+		if _, err := udpConn.Write(probe); err != nil {
+			return false, 0, err
+		}
+		buf := make([]byte, 64)
+		_, readErr := udpConn.Read(buf)
+		if readErr != nil {
+			var netErr net.Error
+			if !errors.As(readErr, &netErr) || !netErr.Timeout() {
+				if !errors.Is(readErr, os.ErrDeadlineExceeded) {
+					return false, 0, readErr
+				}
+			}
+		}
+		return true, float64(time.Since(start).Microseconds()) / 1000.0, nil
+	}
 
 	conn, err := net.DialTimeout("tcp", addr, timeout)
 	if err != nil {
@@ -134,13 +271,23 @@ func CheckVLESSRealityProbe(profile *ast.ServerProfile, timeout time.Duration) (
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 
 	if profile.Security == "none" || profile.Security == "" {
-		// Plain HTTP / TCP / WebSocket without TLS
+		// Shadowsocks speaks custom encrypted framing (won't reply HTTP); still ensure socket isn't immediately reset/EOF.
 		httpReq := fmt.Sprintf("GET / HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", profile.Address)
-		_, _ = conn.Write([]byte(httpReq))
+		if _, wErr := conn.Write([]byte(httpReq)); wErr != nil {
+			return false, 0, wErr
+		}
 		respBuf := make([]byte, 12)
-		_, err := io.ReadFull(conn, respBuf)
-		if err == nil && strings.HasPrefix(string(respBuf), "HTTP/") {
-			return true, float64(time.Since(start).Microseconds()) / 1000.0, nil
+		n, rErr := conn.Read(respBuf)
+		if rErr != nil {
+			var netErr net.Error
+			isTimeout := (errors.As(rErr, &netErr) && netErr.Timeout()) || errors.Is(rErr, os.ErrDeadlineExceeded)
+			if protoLower == "shadowsocks" && isTimeout {
+				return true, float64(time.Since(start).Microseconds()) / 1000.0, nil
+			}
+			return false, 0, rErr
+		}
+		if n == 0 {
+			return false, 0, fmt.Errorf("connection closed without response")
 		}
 		return true, float64(time.Since(start).Microseconds()) / 1000.0, nil
 	}
@@ -220,10 +367,17 @@ func CheckProxyTarget(proxyStr, targetHost string, targetPort int, useTLS bool, 
 
 	// 2. Standard SOCKS5 / HTTP proxy
 	hostPort := cleanProxy
+	scheme := "socks5"
+	var username, password string
 	if strings.Contains(cleanProxy, "://") {
 		u, err := url.Parse(cleanProxy)
 		if err == nil {
 			hostPort = u.Host
+			scheme = strings.ToLower(u.Scheme)
+			if u.User != nil {
+				username = u.User.Username()
+				password, _ = u.User.Password()
+			}
 		}
 	}
 
@@ -231,10 +385,18 @@ func CheckProxyTarget(proxyStr, targetHost string, targetPort int, useTLS bool, 
 		return ProxyBatchResult{ProxyURL: proxyStr, Success: false, Error: "empty host/port"}
 	}
 
-	ok, latency, err := CheckSocks5Direct(hostPort, targetHost, targetPort, useTLS, timeout)
+	var ok bool
+	var latency float64
+	var err error
+	if scheme == "http" || scheme == "https" {
+		ok, latency, err = CheckHTTPProxyDirect(hostPort, username, password, targetHost, targetPort, scheme == "https", useTLS, timeout)
+	} else {
+		scheme = "socks5"
+		ok, latency, err = CheckSocks5DirectWithAuth(hostPort, username, password, targetHost, targetPort, useTLS, timeout)
+	}
 	res := ProxyBatchResult{
 		ProxyURL:  proxyStr,
-		Protocol:  "socks5",
+		Protocol:  scheme,
 		Success:   ok,
 		LatencyMs: latency,
 	}

@@ -12,35 +12,43 @@ import (
 	"math/big"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/blackalex1/sentinel-core/pkg/ast"
 	"github.com/blackalex1/sentinel-core/pkg/builder"
-	"github.com/blackalex1/sentinel-core/pkg/compiler/hysteria"
-	"github.com/blackalex1/sentinel-core/pkg/compiler/singbox"
+	hyclient "github.com/blackalex1/sentinel-core/pkg/compiler/hysteria/client"
+	sboutbounds "github.com/blackalex1/sentinel-core/pkg/compiler/singbox/outbounds"
 	"github.com/blackalex1/sentinel-core/pkg/compiler/wireguard"
-	"github.com/blackalex1/sentinel-core/pkg/compiler/xray"
+	xroutbounds "github.com/blackalex1/sentinel-core/pkg/compiler/xray/outbounds"
 	"github.com/blackalex1/sentinel-core/pkg/crypto"
 	"github.com/blackalex1/sentinel-core/pkg/routing"
 )
 
 func findCoreBin(name string) string {
-	candidates := []string{
-		"../../panel/bin/" + name,
-		"../../panel/bin/" + name + ".exe",
-		"../../panel/bin/hysteria-windows-amd64.exe",
-		"../bin/" + name,
-		"../bin/" + name + ".exe",
+	var names []string
+	if runtime.GOOS == "windows" {
+		names = []string{name + ".exe", name}
+		if name == "hysteria" {
+			names = append(names, "hysteria-windows-amd64.exe")
+		}
+	} else {
+		names = []string{name, name + ".exe"}
 	}
-	for _, c := range candidates {
-		if fi, err := os.Stat(c); err == nil && !fi.IsDir() {
-			return c
+	for _, dir := range []string{"../../panel/bin", "../bin"} {
+		for _, n := range names {
+			c := dir + "/" + n
+			if fi, err := os.Stat(c); err == nil && !fi.IsDir() {
+				return c
+			}
 		}
 	}
-	if lp, err := exec.LookPath(name); err == nil {
-		return lp
+	for _, n := range names {
+		if lp, err := exec.LookPath(n); err == nil {
+			return lp
+		}
 	}
 	return ""
 }
@@ -348,7 +356,7 @@ func TestLiveVerification_SingBox_AllProtocols(t *testing.T) {
 			table := routing.NewRoutingTable(p.outbound.Name)
 			routingAST := table.CompileToAST()
 
-			compiledOut, err := singbox.BuildSingBoxOutbound(p.outbound)
+			compiledOut, err := sboutbounds.Build(p.outbound)
 			if err != nil {
 				t.Fatalf("singbox build outbound failed for %s: %v", p.name, err)
 			}
@@ -609,7 +617,7 @@ func TestLiveVerification_Xray_AllProtocols(t *testing.T) {
 			table := routing.NewRoutingTable(p.outbound.Name)
 			routingAST := table.CompileToAST()
 
-			compiledOut, err := xray.BuildXrayOutbound(p.outbound)
+			compiledOut, err := xroutbounds.Build(p.outbound)
 			if err != nil {
 				t.Fatalf("xray build outbound failed for %s: %v", p.name, err)
 			}
@@ -732,7 +740,7 @@ func TestLiveVerification_Hysteria2_Standalone(t *testing.T) {
 		},
 	}
 
-	cc := hysteria.NewCompiler()
+	cc := hyclient.NewCompiler()
 	clientJSON, _, err := cc.Compile(clientSpec)
 	if err != nil {
 		t.Fatalf("failed to compile Hysteria 2 client config: %v", err)

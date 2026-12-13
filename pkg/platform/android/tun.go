@@ -127,21 +127,15 @@ func BuildSingBoxAndroidTunInbound(cb *ast.ClientInboundSpec) map[string]interfa
 		"sniff_override_destination": true,
 	}
 
-	var inet4Address []string
-	if cb.Inet4Address != "" {
-		inet4Address = append(inet4Address, cb.Inet4Address)
-	} else {
-		inet4Address = append(inet4Address, DefaultClientIPv4)
+	ipv4 := cb.Inet4Address
+	if ipv4 == "" {
+		ipv4 = DefaultClientIPv4
 	}
-	tunIn["inet4_address"] = inet4Address
-
-	var inet6Address []string
-	if cb.Inet6Address != "" {
-		inet6Address = append(inet6Address, cb.Inet6Address)
-	} else {
-		inet6Address = append(inet6Address, DefaultClientIPv6)
+	ipv6 := cb.Inet6Address
+	if ipv6 == "" {
+		ipv6 = DefaultClientIPv6
 	}
-	tunIn["inet6_address"] = inet6Address
+	tunIn["address"] = []string{ipv4, ipv6}
 
 	if len(cb.IncludePackages) > 0 {
 		tunIn["include_package"] = cb.IncludePackages

@@ -68,8 +68,8 @@ func FetchHysteriaTraffic(adminPort int) (map[string]ClientTraffic, error) {
 						ct = &ClientTraffic{Email: email}
 						portMap[email] = ct
 					}
-					ct.DownBytes = t.Tx
-					ct.UpBytes = t.Rx
+					ct.UpBytes = t.Tx
+					ct.DownBytes = t.Rx
 				}
 				hyTrafficMu.Unlock()
 			}

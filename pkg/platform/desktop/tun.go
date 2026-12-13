@@ -50,13 +50,18 @@ func BuildXrayDesktopTunInbound(cb *ast.ClientInboundSpec) map[string]interface{
 		endpoint = DefaultDesktopEndpointIP
 	}
 
+	addressList := []string{endpoint}
+	if cb.Inet6Address != "" {
+		addressList = append(addressList, cb.Inet6Address)
+	}
+
 	tunSettings := map[string]interface{}{
 		"name":        tunName,
 		"mtu":         mtu,
 		"stack":       stack,
-		"autoRoute":   true,
-		"strictRoute": true,
-		"address":     []string{endpoint},
+		"autoRoute":   cb.AutoRoute,
+		"strictRoute": cb.StrictRoute,
+		"address":     addressList,
 	}
 
 	return map[string]interface{}{

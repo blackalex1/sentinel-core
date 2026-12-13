@@ -19,7 +19,10 @@ func TestSingbox_Shadowsocks_2022_Blake3(t *testing.T) {
 
 	for _, cipher := range ciphers {
 		t.Run("Cipher_"+cipher, func(t *testing.T) {
-			key := crypto.GenerateShadowsocksKey(cipher)
+			key, err := crypto.GenerateShadowsocksKey(cipher)
+			if err != nil {
+				t.Fatalf("GenerateShadowsocksKey failed: %v", err)
+			}
 			profile := &ast.ServerProfile{
 				Protocol: ast.ProtoShadowsocks,
 				Address:  "198.51.100.10",
@@ -64,12 +67,16 @@ func TestSingbox_Shadowsocks_AEAD(t *testing.T) {
 
 	for _, cipher := range ciphers {
 		t.Run("AEAD_"+cipher, func(t *testing.T) {
+			pwd, err := crypto.GenerateRandomPassword(16)
+			if err != nil {
+				t.Fatalf("GenerateRandomPassword failed: %v", err)
+			}
 			node := &ast.ServerProfile{
 				Protocol: ast.ProtoShadowsocks,
 				Address:  "198.51.100.11",
 				Port:     8388,
 				Cipher:   cipher,
-				Password: crypto.GenerateRandomPassword(16),
+				Password: pwd,
 				Name:     "SS-AEAD-" + cipher,
 			}
 
@@ -86,16 +93,24 @@ func TestSingbox_Shadowsocks_AEAD(t *testing.T) {
 
 // 3. Shadowsocks Server Inbound in Sing-box
 func TestSingbox_Shadowsocks_Server_Inbound(t *testing.T) {
+	ssKey1, err := crypto.GenerateShadowsocksKey("2022-blake3-aes-128-gcm")
+	if err != nil {
+		t.Fatalf("GenerateShadowsocksKey failed: %v", err)
+	}
+	ssKey2, err := crypto.GenerateShadowsocksKey("2022-blake3-aes-128-gcm")
+	if err != nil {
+		t.Fatalf("GenerateShadowsocksKey failed: %v", err)
+	}
 	inbound := ast.ServerInboundSpec{
 		Protocol:      "shadowsocks",
 		ListenAddress: "0.0.0.0",
 		Port:          8388,
 		RawSettings: map[string]interface{}{
 			"method":   "2022-blake3-aes-128-gcm",
-			"password": crypto.GenerateShadowsocksKey("2022-blake3-aes-128-gcm"),
+			"password": ssKey1,
 		},
 		Clients: []ast.ServerInboundClient{
-			{Password: crypto.GenerateShadowsocksKey("2022-blake3-aes-128-gcm")},
+			{Password: ssKey2},
 		},
 	}
 

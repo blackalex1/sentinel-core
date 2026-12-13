@@ -13,7 +13,7 @@ var (
 	// xrayTimeRegex optionally captures a leading +HHMM timezone offset (sing-box format: "+0300 2026-08-31 14:10:09").
 	xrayTimeRegex     = regexp.MustCompile(`([+-]\d{4})\s+(\d{4}[/-]\d{2}[/-]\d{2}[ T]\d{2}:\d{2}:\d{2})|(\d{4}[/-]\d{2}[/-]\d{2}[ T]\d{2}:\d{2}:\d{2})`)
 	hyTimeJSONRegex   = regexp.MustCompile(`\{.*"time"\s*:\s*"([^"]+)".*\}`)
-	hyTimeISO8601     = regexp.MustCompile(`(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})`)
+	hyTimeISO8601     = regexp.MustCompile(`(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)`)
 	hyTimeNoYear      = regexp.MustCompile(`\b(\d{2}-\d{2}T\d{2}:\d{2}:\d{2})`)
 
 	hyIDJSONRegex     = regexp.MustCompile(`"id"\s*:\s*"([^"]+)"`)
@@ -50,6 +50,54 @@ var (
 	// sbFromIPLineRegex extracts (connID, clientIP) from "inbound connection from IP:PORT" lines.
 	sbFromIPLineRegex = regexp.MustCompile(`\[(\d+)\s+[\d.]+(?:ms|µs|us|s|ns|m)\]\s+\S+:\s+inbound connection from\s+(?:\[)?([a-fA-F0-9:.]+)(?:\])?:\d+`)
 )
+
+// containsPortToken checks if portToken (e.g. ":22") appears on a non-digit boundary,
+// so ":22" does not falsely match ":2222".
+func containsPortToken(line, portToken string) bool {
+	if portToken == "" {
+		return true
+	}
+	searchFrom := 0
+	for {
+		idx := strings.Index(line[searchFrom:], portToken)
+		if idx < 0 {
+			return false
+		}
+		end := searchFrom + idx + len(portToken)
+		if end == len(line) || line[end] < '0' || line[end] > '9' {
+			return true
+		}
+		searchFrom += idx + 1
+	}
+}
+
+// containsIPToken checks if cleanIP appears on IP token boundaries so e.g. "10.0.0.1"
+// does not falsely match "10.0.0.10" or "110.0.0.1".
+func containsIPToken(line, cleanIP string) bool {
+	if cleanIP == "" {
+		return true
+	}
+	isIPChar := func(b byte) bool {
+		return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F') || b == '.' || b == ':'
+	}
+	// Special care: colon immediately before/after IP (like IP:port or IPv6) can be a separator for IPv4.
+	isIPv4 := strings.Contains(cleanIP, ".") && !strings.Contains(cleanIP, ":")
+	searchFrom := 0
+	for {
+		idx := strings.Index(line[searchFrom:], cleanIP)
+		if idx < 0 {
+			return false
+		}
+		start := searchFrom + idx
+		end := start + len(cleanIP)
+		leftOK := start == 0 || (isIPv4 && line[start-1] == ':') || !isIPChar(line[start-1])
+		rightOK := end == len(line) || (isIPv4 && line[end] == ':') || !isIPChar(line[end])
+		if leftOK && rightOK {
+			return true
+		}
+		searchFrom = start + 1
+	}
+}
 
 // ParseXrayTimestamp extracts a time.Time from an Xray/Sing-box log line.
 // Handles the sing-box format with timezone prefix: "+0000 2026-08-31 11:33:20"
@@ -130,15 +178,29 @@ func checkAge(logTime *time.Time, maxAgeSec int) bool {
 
 
 func parseHysteriaTimeString(raw string) *time.Time {
-	tStr := strings.TrimSuffix(raw, "Z")
-	if idx := strings.Index(tStr, "."); idx > 0 {
-		tStr = tStr[:idx]
+	clean := strings.TrimSpace(raw)
+	if clean == "" {
+		return nil
 	}
-	if idx := strings.Index(tStr, "+"); idx > 0 {
-		tStr = tStr[:idx]
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02T15:04:05.999999999-0700",
+		"2006-01-02T15:04:05-0700",
+	} {
+		if t, err := time.Parse(layout, clean); err == nil {
+			utc := t.UTC()
+			return &utc
+		}
 	}
-	if t, err := time.Parse("2006-01-02T15:04:05", tStr); err == nil {
-		return &t
+	for _, layout := range []string{
+		"2006-01-02T15:04:05.999999999",
+		"2006-01-02T15:04:05",
+	} {
+		if t, err := time.ParseInLocation(layout, clean, time.Local); err == nil {
+			utc := t.UTC()
+			return &utc
+		}
 	}
 	return nil
 }
@@ -164,10 +226,10 @@ func ParseHysteriaTimestamp(line string) *time.Time {
 		}
 	}
 
-	// 2. ISO8601 text format
+	// 2. ISO8601 / RFC3339 text format (with optional subseconds and timezone offset)
 	if m := hyTimeISO8601.FindStringSubmatch(clean); len(m) >= 2 {
-		if t, err := time.Parse("2006-01-02T15:04:05", m[1]); err == nil {
-			return &t
+		if t := parseHysteriaTimeString(m[1]); t != nil {
+			return t
 		}
 	}
 
@@ -175,8 +237,9 @@ func ParseHysteriaTimestamp(line string) *time.Time {
 	if m := hyTimeNoYear.FindStringSubmatch(clean); len(m) >= 2 {
 		curYear := strconv.Itoa(time.Now().Year())
 		fullStr := curYear + "-" + m[1]
-		if t, err := time.Parse("2006-01-02T15:04:05", fullStr); err == nil {
-			return &t
+		if t, err := time.ParseInLocation("2006-01-02T15:04:05", fullStr, time.Local); err == nil {
+			utc := t.UTC()
+			return &utc
 		}
 	}
 
@@ -242,7 +305,7 @@ func FindEmailInHysteriaLog(lines []string, dstIP string, dstPort int, maxAgeSec
 			if destPort != dstPort {
 				continue
 			}
-		} else if !strings.Contains(line, dstPortStr) {
+		} else if !containsPortToken(line, dstPortStr) {
 			continue
 		}
 
@@ -252,7 +315,7 @@ func FindEmailInHysteriaLog(lines []string, dstIP string, dstPort int, maxAgeSec
 				if strings.Trim(destHost, "[]") != cleanDstIP {
 					continue
 				}
-			} else if !strings.Contains(line, cleanDstIP) {
+			} else if !containsIPToken(line, cleanDstIP) {
 				continue
 			}
 		}
@@ -396,7 +459,7 @@ func FindEmailAndIPInXrayLog(lines []string, clientIP, dstIP string, dstPort int
 			continue
 		}
 
-		if !strings.Contains(line, dstPortStr) {
+		if !containsPortToken(line, dstPortStr) {
 			continue
 		}
 
@@ -408,14 +471,14 @@ func FindEmailAndIPInXrayLog(lines []string, clientIP, dstIP string, dstPort int
 				if strings.Trim(destHost, "[]") != cleanDstIP {
 					continue
 				}
-			} else if !strings.Contains(line, cleanDstIP) {
+			} else if !containsIPToken(line, cleanDstIP) {
 				continue
 			}
 		}
 
 		// Verify clientIP if specified
 		if clientIP != "" {
-			matchClient := strings.Contains(line, clientIP)
+			matchClient := containsIPToken(line, strings.Trim(clientIP, "[]"))
 			if !matchClient {
 				if m := sbConnIDLineRegex.FindStringSubmatch(line); len(m) >= 2 {
 					if cachedIP, ok := connIDToIP[m[1]]; ok && cachedIP == clientIP {

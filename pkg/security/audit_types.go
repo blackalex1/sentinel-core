@@ -60,6 +60,9 @@ type SecurityPolicyConfig struct {
 	PcapDirectory      string         `json:"pcap_directory"`      // Destination folder for .pcap files
 	AutoUnblockMinutes int            `json:"auto_unblock_minutes"`// 0 = never, 5, 15, 60, 1440
 	ProtectedPorts     []int          `json:"protected_ports,omitempty"`
+	KillSwitchEnabled  bool           `json:"killswitch_enabled,omitempty"`
+	DNSLeakShield      bool           `json:"dns_leak_shield,omitempty"`
+	AdBlockEnabled     bool           `json:"adblock_enabled,omitempty"`
 }
 
 // DefaultSecurityPolicy returns balanced default protection settings.

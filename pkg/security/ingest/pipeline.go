@@ -112,13 +112,18 @@ func (p *SecurityPipeline) ProcessProxmoxIptablesLine(line string) *SecurityEven
 		return nil
 	}
 
-	ev := netfilter.ParseIptablesLine(line, p.config.VPNVMID)
+	p.mu.RLock()
+	cfg := p.config
+	pol := p.policy
+	p.mu.RUnlock()
+
+	ev := netfilter.ParseIptablesLine(line, cfg.VPNVMID)
 	if ev == nil {
 		return nil
 	}
 
 	// Classify connection
-	res := netfilter.ClassifyConnection(*ev, p.policy, p.config.Language)
+	res := netfilter.ClassifyConnection(*ev, pol, cfg.Language)
 
 	// Filter INFO level to minimize noise unless it's a critical VPN client session
 	if res.RiskLevel == netfilter.LevelInfo {
@@ -128,7 +133,7 @@ func (p *SecurityPipeline) ProcessProxmoxIptablesLine(line string) *SecurityEven
 	// Try in-memory VPN client attribution
 	var clientEmail string
 	var realClientIP string
-	if ev.VMID == p.config.VPNVMID || containsInt(p.config.VPNVMIDs, ev.VMID) {
+	if ev.VMID == cfg.VPNVMID || containsInt(cfg.VPNVMIDs, ev.VMID) {
 		clientEmail = supervisor.GetSessionTracker().FindClientByIP(ev.Src)
 		if clientEmail == "" {
 			realClientIP = netfilter.FindRealVPNClientIP(ev.Proto, ev.Src, ev.Dst, ev.SPT, ev.DPT, "")

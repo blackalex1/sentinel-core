@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+
+	"github.com/blackalex1/sentinel-core/pkg/i18n"
 	"net/http"
 	"net/url"
 	"os"
@@ -33,17 +35,6 @@ type SingBoxFailoverGroup struct {
 	Strategy      string   `json:"strategy"`
 }
 
-type clashProxyEntry struct {
-	Type string   `json:"type"`
-	Name string   `json:"name"`
-	Now  string   `json:"now"`
-	All  []string `json:"all"`
-}
-
-type clashProxiesResp struct {
-	Proxies map[string]clashProxyEntry `json:"proxies"`
-}
-
 type failoverNodeState struct {
 	failStreak int
 	okStreak   int
@@ -58,8 +49,10 @@ type failoverGroupState struct {
 // and handles failure failover + primary failback with anti-flap hysteresis.
 type SingBoxFailoverController struct {
 	mu               sync.Mutex
+	secretMu         sync.RWMutex
 	groups           map[string]SingBoxFailoverGroup
 	states           map[string]*failoverGroupState
+	clashSecret      string
 	failThreshold    int
 	recoverThreshold int
 	minInterval      time.Duration
@@ -113,6 +106,20 @@ func (c *Controller) ConfigureSingBoxFailoverFromFile(clashAddr, configPath stri
 	if err != nil {
 		return
 	}
+	var cfg struct {
+		Experimental struct {
+			ClashAPI struct {
+				Secret string `json:"secret"`
+			} `json:"clash_api"`
+		} `json:"experimental"`
+	}
+	if json.Unmarshal(raw, &cfg) == nil && strings.TrimSpace(cfg.Experimental.ClashAPI.Secret) != "" {
+		c.mu.Lock()
+		c.clashSecret = strings.TrimSpace(cfg.Experimental.ClashAPI.Secret)
+		c.clashSecretExplicit = true
+		c.mu.Unlock()
+		c.getFailoverController().SetClashSecret(strings.TrimSpace(cfg.Experimental.ClashAPI.Secret))
+	}
 	groups := ExtractSingBoxFailoverGroupsFromConfig(raw)
 	c.ConfigureSingBoxFailover(clashAddr, groups)
 }
@@ -120,8 +127,11 @@ func (c *Controller) ConfigureSingBoxFailoverFromFile(clashAddr, configPath stri
 // StartSingBoxFailoverWatcher starts the background strict-priority failover loop for Sing-box.
 func (c *Controller) StartSingBoxFailoverWatcher() {
 	fc := c.getFailoverController()
+	fc.SetClashSecret(c.getActiveClashSecret())
 	fc.Start(func() string {
-		return c.getActiveClashAddr()
+		addr, secret := c.getActiveClashAddrAndSecret()
+		fc.SetClashSecret(secret)
+		return addr
 	})
 }
 
@@ -134,7 +144,23 @@ func (c *Controller) StopSingBoxFailoverWatcher() {
 // StepSingBoxFailover runs a single synchronous failover check pass across active priority groups.
 func (c *Controller) StepSingBoxFailover() error {
 	fc := c.getFailoverController()
-	return fc.Step(c.getActiveClashAddr(), time.Now())
+	addr, secret := c.getActiveClashAddrAndSecret()
+	fc.SetClashSecret(secret)
+	return fc.Step(addr, time.Now())
+}
+
+// SetClashSecret stores the Bearer token used for authenticated Clash API requests.
+func (fc *SingBoxFailoverController) SetClashSecret(secret string) {
+	fc.secretMu.Lock()
+	fc.clashSecret = strings.TrimSpace(secret)
+	fc.secretMu.Unlock()
+}
+
+func (fc *SingBoxFailoverController) getClashSecret() string {
+	fc.secretMu.RLock()
+	secret := fc.clashSecret
+	fc.secretMu.RUnlock()
+	return secret
 }
 
 // SetGroups replaces configured priority groups while preserving active health streak state where still valid.
@@ -294,7 +320,7 @@ func (fc *SingBoxFailoverController) reconcileGroupLocked(baseURL string, group 
 				st.node(target).failStreak = 0
 			}
 		} else if err := fc.selectProxy(baseURL, group.Tag, candidates[0]); err == nil {
-			log.Printf("[sentinel-core] sing-box priority group %s initialized to %s", group.Tag, candidates[0])
+			log.Printf("[sentinel-core] %s", i18n.TGlobal("LOG_FAILOVER_GROUP_INIT", group.Tag, candidates[0]))
 		}
 		return
 	}
@@ -314,7 +340,7 @@ func (fc *SingBoxFailoverController) reconcileGroupLocked(baseURL string, group 
 		}
 		if target := fc.firstHealthyNode(baseURL, candidates[1:], probeURL); target != "" {
 			if err := fc.selectProxy(baseURL, group.Tag, target); err == nil {
-				log.Printf("[sentinel-core] sing-box failover %s: %s -> %s (primary failed %d probes)", group.Tag, primary, target, ns.failStreak)
+				log.Printf("[sentinel-core] %s", i18n.TGlobal("LOG_FAILOVER_PRIMARY_SWITCH", group.Tag, primary, target, ns.failStreak))
 				fc.closeFailedGroupConnections(baseURL, group.Tag, primary)
 				tns := st.node(target)
 				tns.failStreak = 0
@@ -337,7 +363,7 @@ func (fc *SingBoxFailoverController) reconcileGroupLocked(baseURL string, group 
 			}
 			if ns.okStreak >= fc.recoverThreshold {
 				if err := fc.selectProxy(baseURL, group.Tag, cand); err == nil {
-					log.Printf("[sentinel-core] sing-box failback %s: %s -> %s (higher-priority recovered)", group.Tag, candidates[curIdx], cand)
+					log.Printf("[sentinel-core] %s", i18n.TGlobal("LOG_FAILOVER_FAILBACK", group.Tag, candidates[curIdx], cand))
 					return
 				}
 			}
@@ -370,7 +396,7 @@ func (fc *SingBoxFailoverController) reconcileGroupLocked(baseURL string, group 
 	}
 	if target != "" {
 		if err := fc.selectProxy(baseURL, group.Tag, target); err == nil {
-			log.Printf("[sentinel-core] sing-box failover %s: %s -> %s (active backup failed %d probes)", group.Tag, current, target, curState.failStreak)
+			log.Printf("[sentinel-core] %s", i18n.TGlobal("LOG_FAILOVER_BACKUP_SWITCH", group.Tag, current, target, curState.failStreak))
 			fc.closeFailedGroupConnections(baseURL, group.Tag, current)
 			tns := st.node(target)
 			tns.failStreak = 0
@@ -407,7 +433,7 @@ func (fc *SingBoxFailoverController) firstHealthyNode(baseURL string, candidates
 }
 
 func (fc *SingBoxFailoverController) fetchProxies(baseURL string) (map[string]clashProxyEntry, error) {
-	resp, err := fc.httpClient.Get(baseURL + "/proxies")
+	resp, err := clashHTTPRequest(fc.httpClient, http.MethodGet, baseURL+"/proxies", fc.getClashSecret(), nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -432,7 +458,7 @@ func (fc *SingBoxFailoverController) probeDelay(baseURL, nodeName, probeURL stri
 	endpoint := fmt.Sprintf("%s/proxies/%s/delay?timeout=%d&url=%s",
 		baseURL, url.PathEscape(nodeName), timeoutMs, url.QueryEscape(probeURL))
 
-	resp, err := fc.httpClient.Get(endpoint)
+	resp, err := clashHTTPRequest(fc.httpClient, http.MethodGet, endpoint, fc.getClashSecret(), nil, nil)
 	if err != nil {
 		return false
 	}
@@ -456,13 +482,9 @@ func (fc *SingBoxFailoverController) selectProxy(baseURL, groupTag, nodeName str
 		return err
 	}
 	endpoint := fmt.Sprintf("%s/proxies/%s", baseURL, url.PathEscape(groupTag))
-	req, err := http.NewRequest(http.MethodPut, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := fc.httpClient.Do(req)
+	resp, err := clashHTTPRequest(fc.httpClient, http.MethodPut, endpoint, fc.getClashSecret(), bytes.NewReader(body), map[string]string{
+		"Content-Type": "application/json",
+	})
 	if err != nil {
 		return err
 	}
@@ -475,7 +497,7 @@ func (fc *SingBoxFailoverController) selectProxy(baseURL, groupTag, nodeName str
 }
 
 func (fc *SingBoxFailoverController) closeFailedGroupConnections(baseURL, groupTag, deadNode string) {
-	resp, err := fc.httpClient.Get(baseURL + "/connections")
+	resp, err := clashHTTPRequest(fc.httpClient, http.MethodGet, baseURL+"/connections", fc.getClashSecret(), nil, nil)
 	if err != nil {
 		return
 	}
@@ -495,11 +517,7 @@ func (fc *SingBoxFailoverController) closeFailedGroupConnections(baseURL, groupT
 	}
 	for _, conn := range payload.Connections {
 		if containsString(conn.Chains, groupTag) && containsString(conn.Chains, deadNode) {
-			req, err := http.NewRequest(http.MethodDelete, baseURL+"/connections/"+url.PathEscape(conn.ID), nil)
-			if err != nil {
-				continue
-			}
-			delResp, err := fc.httpClient.Do(req)
+			delResp, err := clashHTTPRequest(fc.httpClient, http.MethodDelete, baseURL+"/connections/"+url.PathEscape(conn.ID), fc.getClashSecret(), nil, nil)
 			if err == nil {
 				_ = delResp.Body.Close()
 			}
@@ -554,23 +572,6 @@ func isPriorityStrategyName(strategy string) bool {
 	return s == "" || s == "priority" || s == "primary" || s == "fallback"
 }
 
-func normalizeClashBaseURL(addr string) string {
-	trimmed := strings.TrimSpace(addr)
-	if trimmed == "" {
-		return ""
-	}
-	trimmed = strings.TrimRight(trimmed, "/")
-	if !strings.HasPrefix(trimmed, "http://") && !strings.HasPrefix(trimmed, "https://") {
-		if strings.HasPrefix(trimmed, ":") {
-			trimmed = "127.0.0.1" + trimmed
-		} else if strings.HasPrefix(trimmed, "0.0.0.0:") {
-			trimmed = "127.0.0.1:" + strings.TrimPrefix(trimmed, "0.0.0.0:")
-		}
-		trimmed = "http://" + trimmed
-	}
-	return trimmed
-}
-
 func resolveCandidateOrder(group SingBoxFailoverGroup, clashAll []string) []string {
 	var ordered []string
 	if len(group.Outbounds) > 0 {
@@ -598,13 +599,4 @@ func resolveCandidateOrder(group SingBoxFailoverGroup, clashAll []string) []stri
 		}
 	}
 	return ordered
-}
-
-func indexOfString(slice []string, val string) int {
-	for i, item := range slice {
-		if item == val {
-			return i
-		}
-	}
-	return -1
 }

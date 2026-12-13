@@ -9,8 +9,8 @@ import (
 
 	"github.com/blackalex1/sentinel-core/pkg/ast"
 	"github.com/blackalex1/sentinel-core/pkg/builder"
-	"github.com/blackalex1/sentinel-core/pkg/compiler/singbox"
-	"github.com/blackalex1/sentinel-core/pkg/compiler/xray"
+	sboutbounds "github.com/blackalex1/sentinel-core/pkg/compiler/singbox/outbounds"
+	xroutbounds "github.com/blackalex1/sentinel-core/pkg/compiler/xray/outbounds"
 	"github.com/blackalex1/sentinel-core/pkg/crypto"
 	"github.com/blackalex1/sentinel-core/pkg/matrix"
 	"github.com/blackalex1/sentinel-core/pkg/routing"
@@ -46,7 +46,7 @@ func TestDirectPath_SingBox_Inbound_To_VLESS_Outbound(t *testing.T) {
 	}
 
 	// 1. Create Outbound via singbox compiler
-	vlessOutbound, err := singbox.BuildSingBoxOutbound(&ast.ServerProfile{
+	vlessOutbound, err := sboutbounds.Build(&ast.ServerProfile{
 		Protocol:  ast.ProtoVLESS,
 		Name:      "vless-proxy",
 		Address:   "1.1.1.1",
@@ -141,7 +141,7 @@ func TestDirectPath_Xray_Inbound_To_VLESS_MLKEM_Outbound(t *testing.T) {
 
 	mlkemEnc := "mlkem768x25519plus.native.0rtt.rVcAgVdddyPMjQYWf9CINzDMpMAxMCDOVxMMVBonLuEkmABb2Gh7qaF3BwQpUUk-Q6mZJAo2AYgjB1s2FjGTRVBgtWResCaOdOwwPOiwkZBevHY8zqEAQvWrppKYudKUCOW6kaxRl_zFu_h7jLuTduZAUMynqUm8B1CWqOw16lAApxaVctvMDhZzVDOIyPhSdYez_SjLe4yA7VSZlPLIXInLwVA261uHtjFIuRotDlg0MwbJVBS24cqRsRR9ksMNgmObN6QF8IWk9OaSnNeqVrSvXioNjbu-WxKKYbAJiLiGA-VO8AJUUTQFUQs0lRCsZuaBnmMwsFgXNHIenuwC87yqcuuTiVmaWrtCu1W7HVlMbCwpTgMHmCNFdepRCItiifwx-djLvbYd9HyWMSaTChw9P1EQqQZYe3uW-PsOX5u0JHZO3ZU32CZZJcM46VrGmEadzxogtGMWv2WXNXrPY_WRrZKWBgx99blWCKdOQlhYjTNLtkoTRuJGQmZicEg85CVkM0kpopQfHDo3uLE0BIICt9GxoroQ_1cAjpV4iYy1CLK7shAkLQtXNGBidFZ-kqI8w3NykkokzCsE-tlWepBUoHA3a1yq3KKpmSeYQEBaeuAwVOpvD7nGEmnEIlu-6RazZKtMRmc0c5oZ4fQJp7cVjJx5TayGiXYYJmWsMglBeQkNOaSE55xCMlsIpZepEOUtCCsJSAiyYSI3LRTMx0YY8khgW6JEDZGVIeyeL7vLpTasgcCr3YaiSZlLjPs53MLGB-NxB2uphYy0VyQmSmkVXvQru0O5o1eYiSMUgMi9VKkxCvg1tDo1oYugRTWX13MVAxxnr7i-OPIoVTOlAGsBcZqfZfC5uAaoDdBtrvaxUshaxGkqaSQZzcVxGOusbgidhFYxPioY3wGsoZokSZKvFwJn-bYp00FvvlCsHUNi3bkrcGFzWcCBGWFza1BtPlC-YdtwywygsXxZs1BKT_a_VDNVgHwkEtSGiZRogRtsW-YsYmzG_DstHHW127aZryKWnVxP0lQi40i87MUIkIC2FCCILMSVY1gRDblKnYuwt1AD99FOFWYVQjquLepRL6yQyUpbG2LL10nODMWuL-yCE8wtAqyhFQiQW1BqpXXCfmwdxzJkb5smauRFQpou1XtUAXNrhKdn1TiqeKRfOSxRXkrLFZOC1ec3jAOIElTEt4gVnGuNsnxnASRvZRIIGoqj6KAaG2KLE3FalbURjAxCwoGLf4DKCbx3H9vFQCEs96eippAkK2JfhUyfW-pE0Ek3hEDF2hi3kZFxe6kpYAYwfdwCNiuoq1WZYDsC-llqQtm3rhNRSIsHq6BASrUvNlIkfAglMsM1XARFNjiMgRV4C1inJMZ26rKQO9yayYycc3scjOt1vPBioWJG-cvP84qEYprH6ZOUUiko56eYMEAuYWyn8phNw8WkEmkPe_xag4aq3np-TmDHt1Up6CiPk-oPOJYNiEondRaABFNCGqHEg5SNPxUu3bqc5cHDRnKRgDoU98VaVqkrGtktqVCP4CCSdi-4NLcbx0GLXl1bzklmmXSQCtsNcOeWL6yR_es"
 
-	vlessOutbound, err := xray.BuildXrayOutbound(&ast.ServerProfile{
+	vlessOutbound, err := xroutbounds.Build(&ast.ServerProfile{
 		Protocol:    ast.ProtoVLESS,
 		Name:        "vless-mlkem-out",
 		Address:     "127.0.0.1",

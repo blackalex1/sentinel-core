@@ -10,14 +10,18 @@ import (
 )
 
 type XrayStreamSettings struct {
-	Network         string                 `json:"network"`
-	Security        string                 `json:"security"`
-	RealitySettings map[string]interface{} `json:"realitySettings"`
-	TLSSettings     map[string]interface{} `json:"tlsSettings"`
-	WSSettings      map[string]interface{} `json:"wsSettings"`
-	GRPCSettings    map[string]interface{} `json:"grpcSettings"`
-	HTTPSettings    map[string]interface{} `json:"httpSettings"`
-	TCPSettings     map[string]interface{} `json:"tcpSettings"`
+	Network             string                 `json:"network"`
+	Security            string                 `json:"security"`
+	RealitySettings     map[string]interface{} `json:"realitySettings"`
+	TLSSettings         map[string]interface{} `json:"tlsSettings"`
+	WSSettings          map[string]interface{} `json:"wsSettings"`
+	GRPCSettings        map[string]interface{} `json:"grpcSettings"`
+	HTTPSettings        map[string]interface{} `json:"httpSettings"`
+	HTTPUpgradeSettings map[string]interface{} `json:"httpupgradeSettings"`
+	XHTTPSettings       map[string]interface{} `json:"xhttpSettings"`
+	SplitHTTPSettings   map[string]interface{} `json:"splithttpSettings"`
+	TCPSettings         map[string]interface{} `json:"tcpSettings"`
+	HysteriaSettings    map[string]interface{} `json:"hysteriaSettings"`
 }
 
 type XrayOutbound struct {
@@ -195,6 +199,9 @@ func applyXrayOutboundSettings(profile *ast.ServerProfile, proto string, setting
 				profile.UUID, _ = firstU["id"].(string)
 				profile.Flow, _ = firstU["flow"].(string)
 				profile.Encryption, _ = firstU["encryption"].(string)
+				if sec, ok := firstU["security"].(string); ok && sec != "" {
+					profile.Cipher = sec
+				}
 			}
 		}
 	case ast.ProtoTrojan, ast.ProtoShadowsocks:
@@ -230,6 +237,40 @@ func applyXrayOutboundSettings(profile *ast.ServerProfile, proto string, setting
 			if firstU, ok := users[0].(map[string]interface{}); ok {
 				profile.Username, _ = firstU["user"].(string)
 				profile.Password, _ = firstU["pass"].(string)
+			}
+		}
+	case ast.ProtoHysteria2, "hysteria":
+		if addr, ok := settings["address"].(string); ok && addr != "" {
+			profile.Address = addr
+		}
+		if p := getIntVal(settings["port"]); p > 0 {
+			profile.Port = p
+		}
+	case ast.ProtoWireGuard:
+		profile.PrivateKey, _ = settings["secretKey"].(string)
+		profile.MTU = getIntVal(settings["mtu"])
+		if addrs, ok := settings["address"].([]interface{}); ok {
+			for _, a := range addrs {
+				if s, ok := a.(string); ok && s != "" {
+					profile.LocalAddress = append(profile.LocalAddress, s)
+				}
+			}
+		}
+		if peers, ok := settings["peers"].([]interface{}); ok && len(peers) > 0 {
+			if p0, ok := peers[0].(map[string]interface{}); ok {
+				profile.PeerPublicKey, _ = p0["publicKey"].(string)
+				profile.PreSharedKey, _ = p0["preSharedKey"].(string)
+				if ep, ok := p0["endpoint"].(string); ok && ep != "" {
+					if idx := strings.LastIndex(ep, ":"); idx != -1 {
+						profile.Address = strings.Trim(ep[:idx], "[]")
+						profile.Port, _ = strconv.Atoi(ep[idx+1:])
+					}
+				}
+			}
+		}
+		if resList, ok := settings["reserved"].([]interface{}); ok {
+			for _, r := range resList {
+				profile.ReservedBytes = append(profile.ReservedBytes, getIntVal(r))
 			}
 		}
 	}
@@ -290,6 +331,70 @@ func applyXrayStreamSettings(profile *ast.ServerProfile, ss *XrayStreamSettings)
 		if headers, ok := ss.WSSettings["headers"].(map[string]interface{}); ok {
 			if host, ok := headers["Host"].(string); ok && host != "" {
 				profile.Host = host
+			}
+		}
+	}
+
+	if ss.TCPSettings != nil {
+		if hdr, ok := ss.TCPSettings["header"].(map[string]interface{}); ok {
+			if hType, _ := hdr["type"].(string); hType != "" {
+				profile.HeaderType = hType
+			}
+			if req, ok := hdr["request"].(map[string]interface{}); ok {
+				if paths, ok := req["path"].([]interface{}); ok && len(paths) > 0 {
+					if p0, ok := paths[0].(string); ok && p0 != "" {
+						profile.Path = p0
+					}
+				}
+				if headers, ok := req["headers"].(map[string]interface{}); ok {
+					if hosts, ok := headers["Host"].([]interface{}); ok && len(hosts) > 0 {
+						if h0, ok := hosts[0].(string); ok && h0 != "" {
+							profile.Host = h0
+						}
+					} else if hStr, ok := headers["Host"].(string); ok && hStr != "" {
+						profile.Host = hStr
+					}
+				}
+			}
+		}
+	}
+
+	if ss.HTTPSettings != nil {
+		profile.Transport = ast.TransportH2
+		profile.Path, _ = ss.HTTPSettings["path"].(string)
+		if hosts, ok := ss.HTTPSettings["host"].([]interface{}); ok && len(hosts) > 0 {
+			if h0, ok := hosts[0].(string); ok && h0 != "" {
+				profile.Host = h0
+			}
+		}
+	}
+
+	if ss.HTTPUpgradeSettings != nil {
+		profile.Transport = ast.TransportHTTPUpgrade
+		profile.Path, _ = ss.HTTPUpgradeSettings["path"].(string)
+		if host, ok := ss.HTTPUpgradeSettings["host"].(string); ok && host != "" {
+			profile.Host = host
+		}
+	}
+
+	xhttp := ss.XHTTPSettings
+	if xhttp == nil {
+		xhttp = ss.SplitHTTPSettings
+	}
+	if xhttp != nil {
+		profile.Transport = ast.TransportXHTTP
+		profile.Path, _ = xhttp["path"].(string)
+		profile.Host, _ = xhttp["host"].(string)
+		profile.XHTTPMode, _ = xhttp["mode"].(string)
+	}
+
+	if ss.HysteriaSettings != nil {
+		if auth, ok := ss.HysteriaSettings["auth"].(string); ok && auth != "" {
+			if idx := strings.Index(auth, ":"); idx != -1 {
+				profile.Username = auth[:idx]
+				profile.Password = auth[idx+1:]
+			} else {
+				profile.Password = auth
 			}
 		}
 	}

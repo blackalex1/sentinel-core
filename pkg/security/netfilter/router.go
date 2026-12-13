@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/blackalex1/sentinel-core/pkg/i18n"
 )
 
 var (
@@ -33,7 +35,7 @@ var (
 
 	// Known malware / exploit / worm ports
 	dangerousExploitPorts = map[int]string{
-		23:   "Telnet (Брутфорс IoT/Mirai)",
+		23:   "NF_ROUTER_PORT_23",
 		2323: "Mirai Telnet",
 		445:  "SMB (EternalBlue / WannaCry)",
 		135:  "MS RPC Exploit",
@@ -44,6 +46,17 @@ var (
 		5555: "ADB Backdoor / Miner",
 	}
 )
+
+func exploitPortDescription(port int) string {
+	val, ok := dangerousExploitPorts[port]
+	if !ok {
+		return ""
+	}
+	if strings.HasPrefix(val, "NF_") {
+		return i18n.TGlobal(val)
+	}
+	return val
+}
 
 // RouterConnectionRecord stores an individual connection event for behavioral evaluation.
 type RouterConnectionRecord struct {
@@ -262,12 +275,16 @@ func (d *RouterThreatDetector) Evaluate(ev *RouterEvent) {
 		}
 		ev.IsThreat = true
 		ev.ThreatType = "exploit_port"
+		descStr := exploitPortDescription(ev.DstPort)
+		if descStr == "" {
+			descStr = desc
+		}
 		if exploitCount >= 3 {
 			ev.ShouldAutoBan = true
-			ev.Reason = "Эксплойт-активность на опасный порт " + strconv.Itoa(ev.DstPort) + " (" + desc + ")"
+			ev.Reason = i18n.TGlobal("NF_ROUTER_EXPLOIT_ACTIVE", ev.DstPort, descStr)
 		} else {
 			ev.ShouldAutoBan = false
-			ev.Reason = "Попытка доступа к эксплойт-порту " + strconv.Itoa(ev.DstPort) + " (" + desc + ")"
+			ev.Reason = i18n.TGlobal("NF_ROUTER_EXPLOIT_ATTEMPT", ev.DstPort, descStr)
 		}
 		return
 	}
@@ -284,7 +301,7 @@ func (d *RouterThreatDetector) Evaluate(ev *RouterEvent) {
 			ev.IsThreat = true
 			ev.ShouldAutoBan = true
 			ev.ThreatType = "gateway_attack"
-			ev.Reason = "Атака на сервисы шлюза (порт " + strconv.Itoa(ev.DstPort) + " " + ev.Proto + ")"
+			ev.Reason = i18n.TGlobal("NF_ROUTER_GATEWAY_ATTACK", ev.DstPort, ev.Proto)
 			return
 		}
 	}
@@ -321,7 +338,7 @@ func (d *RouterThreatDetector) Evaluate(ev *RouterEvent) {
 			ev.IsThreat = true
 			ev.ShouldAutoBan = true
 			ev.ThreatType = "horizontal_scan"
-			ev.Reason = "Массовое сканирование сети (" + strconv.Itoa(len(distinctMap)) + " целевых IP на порт " + strconv.Itoa(ev.DstPort) + ")"
+			ev.Reason = i18n.TGlobal("NF_ROUTER_SCAN", len(distinctMap), ev.DstPort)
 			return
 		}
 
@@ -330,14 +347,14 @@ func (d *RouterThreatDetector) Evaluate(ev *RouterEvent) {
 			ev.IsThreat = true
 			ev.ShouldAutoBan = true
 			ev.ThreatType = "vertical_bruteforce"
-			ev.Reason = "Брутфорс SSH/портов (" + strconv.Itoa(sameTarget1m) + " подкл/мин к " + ev.DstHost + ":" + strconv.Itoa(ev.DstPort) + ")"
+			ev.Reason = i18n.TGlobal("NF_ROUTER_BRUTE_1M", sameTarget1m, ev.DstHost, ev.DstPort)
 			return
 		}
 		if sameTarget3m >= d.burstLimit3m {
 			ev.IsThreat = true
 			ev.ShouldAutoBan = true
 			ev.ThreatType = "vertical_bruteforce"
-			ev.Reason = "Брутфорс SSH/портов (" + strconv.Itoa(sameTarget3m) + " подкл/3мин к " + ev.DstHost + ":" + strconv.Itoa(ev.DstPort) + ")"
+			ev.Reason = i18n.TGlobal("NF_ROUTER_BRUTE_3M", sameTarget3m, ev.DstHost, ev.DstPort)
 			return
 		}
 
@@ -346,7 +363,7 @@ func (d *RouterThreatDetector) Evaluate(ev *RouterEvent) {
 			ev.IsThreat = true
 			ev.ShouldAutoBan = true
 			ev.ThreatType = "vertical_bruteforce"
-			ev.Reason = "Брутфорс одного IP-адреса (" + strconv.Itoa(sameTargetTotal) + " попыток к " + ev.DstHost + ":" + strconv.Itoa(ev.DstPort) + ")"
+			ev.Reason = i18n.TGlobal("NF_ROUTER_BRUTE_TOTAL", sameTargetTotal, ev.DstHost, ev.DstPort)
 			return
 		}
 
@@ -354,7 +371,7 @@ func (d *RouterThreatDetector) Evaluate(ev *RouterEvent) {
 		ev.IsThreat = true
 		ev.ShouldAutoBan = false
 		ev.ThreatType = "sensitive_port"
-		ev.Reason = "Обращение к чувствительному порту " + strconv.Itoa(ev.DstPort) + " (" + ev.Proto + ")"
+		ev.Reason = i18n.TGlobal("NF_ROUTER_SENSITIVE", ev.DstPort, ev.Proto)
 		return
 	}
 

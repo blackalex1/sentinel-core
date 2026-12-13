@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/blackalex1/sentinel-core/pkg/ast"
-	"github.com/blackalex1/sentinel-core/pkg/compiler/hysteria"
+	hyserver "github.com/blackalex1/sentinel-core/pkg/compiler/hysteria/server"
 	"github.com/blackalex1/sentinel-core/pkg/compiler/singbox"
 	"github.com/blackalex1/sentinel-core/pkg/compiler/wireguard"
 	"github.com/blackalex1/sentinel-core/pkg/compiler/xray"
@@ -423,7 +423,7 @@ func TestIPv6_Compilers_Comprehensive(t *testing.T) {
 		ListenAddress: "2001:db8:cafe::42",
 		AdminPort:     18443,
 	}
-	hyServerJSON, err := hysteria.NewServerCompiler().CompileServer(inboundSpec, 10808)
+	hyServerJSON, err := hyserver.NewCompiler().CompileServer(inboundSpec, 10808)
 	if err != nil {
 		t.Fatalf("failed to compile Hysteria server IPv6: %v", err)
 	}

@@ -3,7 +3,8 @@ package xray
 import (
 	"github.com/blackalex1/sentinel-core/pkg/ast"
 	"github.com/blackalex1/sentinel-core/pkg/i18n"
-	"github.com/blackalex1/sentinel-core/pkg/matrix/fields"
+	"github.com/blackalex1/sentinel-core/pkg/matrix/fields/common"
+	"github.com/blackalex1/sentinel-core/pkg/matrix/fields/inbound"
 	"github.com/blackalex1/sentinel-core/pkg/matrix/types"
 )
 
@@ -28,16 +29,16 @@ func GetVLESSCapability(lang string) types.ProtocolCapability {
 			"sing-box":  {"reality", "tls", "none"},
 		},
 		EngineFingerprints: map[string][]string{
-			"xray-core": fields.OutboundFingerprintValues(),
-			"sing-box":  fields.OutboundFingerprintValues(),
+			"xray-core": common.OutboundFingerprintValues(),
+			"sing-box":  common.OutboundFingerprintValues(),
 		},
 		SupportedFlows: map[string][]string{
-			"reality": {"xtls-rprx-vision", "none"},
-			"tls":     {"xtls-rprx-vision", "none"},
+			"reality": {"xtls-rprx-vision", "xtls-rprx-vision-udp443", "none"},
+			"tls":     {"xtls-rprx-vision", "xtls-rprx-vision-udp443", "none"},
 			"none":    {"none"},
 		},
-		Features:       []string{"post_quantum", "reality_short_ids", "spider_x"},
+		Features:       []string{"post_quantum", "reality_short_ids", "spider_x", "finalmask", "ech", "mldsa65"},
 		Tabs:           []string{"basic", "protocol", "stream", "security", "sniffing", "advanced"},
-		TabDefinitions: fields.BuildVLESSTabDefinitions(lang, true),
+		TabDefinitions: inbound.BuildVLESSTabDefinitions(lang, true),
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/blackalex1/sentinel-core/pkg/i18n"
 	"github.com/blackalex1/sentinel-core/pkg/security"
 	"github.com/blackalex1/sentinel-core/pkg/security/detector"
 	"github.com/blackalex1/sentinel-core/pkg/security/ingest"
@@ -25,7 +26,7 @@ func handleSecurity() {
 	switch action {
 	case "schema":
 		fs := flag.NewFlagSet("security-schema", flag.ExitOnError)
-		lang := fs.String("lang", "ru", "UI schema language (ru or en)")
+		lang := fs.String("lang", string(i18n.GetLocale()), "UI schema language (ru or en)")
 		_ = fs.Parse(os.Args[3:])
 		schema := security.GenerateSecuritySchema(*lang)
 		data, _ := json.MarshalIndent(schema, "", "  ")
@@ -200,7 +201,7 @@ func handleSecurity() {
 		fs := flag.NewFlagSet("security-classify", flag.ExitOnError)
 		eventJSON := fs.String("event", "", "IptablesEvent JSON string")
 		policyJSON := fs.String("policy", "", "ClassifierPolicy JSON string")
-		lang := fs.String("lang", "ru", "Language (ru or en)")
+		lang := fs.String("lang", string(i18n.GetLocale()), "Language (ru or en)")
 		_ = fs.Parse(os.Args[3:])
 
 		var ev netfilter.IptablesEvent

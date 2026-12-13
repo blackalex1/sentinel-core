@@ -6,6 +6,9 @@ package main
 import "C"
 import (
 	"encoding/json"
+	"net"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/blackalex1/sentinel-core/pkg/supervisor"
@@ -22,25 +25,42 @@ func SentinelGetCoresStatus() *C.char {
 //export SentinelRegisterHysteriaPort
 func SentinelRegisterHysteriaPort(port C.int) *C.char {
 	p := int(port)
-	if p > 0 {
-		supervisor.GetController().RegisterHysteriaPort(p)
+	if p <= 0 || p > 65535 {
+		errResp, _ := json.Marshal(map[string]any{"success": false, "error": "invalid hysteria port"})
+		return C.CString(string(errResp))
 	}
+	supervisor.GetController().RegisterHysteriaPort(p)
 	return C.CString(`{"success": true}`)
+}
+
+func validateHostPortAddr(raw string) bool {
+	if strings.TrimSpace(raw) == "" {
+		return true
+	}
+	if strings.ContainsAny(raw, "\x00\r\n`|;&$") {
+		return false
+	}
+	_, portStr, err := net.SplitHostPort(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	p, err := strconv.Atoi(portStr)
+	return err == nil && p > 0 && p <= 65535
 }
 
 //export SentinelConfigureSupervisor
 func SentinelConfigureSupervisor(configJSON *C.char) *C.char {
 	raw := safeGoString(configJSON)
-	var cfg struct {
-		ClashAddr     string            `json:"clashAddr"`
-		HysteriaPorts []int             `json:"hysteriaPorts"`
-		LogPaths      map[string]string `json:"logPaths"`
-	}
+	var cfg supervisor.SupervisorConfig
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
-		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
+		errResp, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
 		return C.CString(string(errResp))
 	}
-	supervisor.GetController().Configure(cfg.ClashAddr, cfg.HysteriaPorts, cfg.LogPaths)
+	if !validateHostPortAddr(cfg.ClashAddr) || !validateHostPortAddr(cfg.XrayAPIAddr) {
+		errResp, _ := json.Marshal(map[string]any{"success": false, "error": "invalid clashAddr or xrayApiAddr host:port"})
+		return C.CString(string(errResp))
+	}
+	supervisor.GetController().Configure(cfg)
 	return C.CString(`{"success": true}`)
 }
 
@@ -173,7 +193,7 @@ func SentinelEnsureSingBoxFailover(clashAddr *C.char) *C.char {
 	addr := safeGoString(clashAddr)
 	ctrl := supervisor.GetController()
 	if addr != "" {
-		ctrl.Configure(addr, nil, nil)
+		ctrl.Configure(supervisor.SupervisorConfig{ClashAddr: addr})
 	}
 	ctrl.StartSingBoxFailoverWatcher()
 	return C.CString(`{"success": true}`)

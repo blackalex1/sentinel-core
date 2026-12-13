@@ -128,7 +128,7 @@ func TestXray_VLESS_TLS_WebSocket(t *testing.T) {
 
 // 5. VLESS Plain No TLS (Direct / Local Relay)
 func TestXray_VLESS_Plain_NoTLS(t *testing.T) {
-	raw := "vless://a1b2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d@198.51.100.60:8080?type=tcp&security=none#VLESS-Plain-Direct"
+	raw := "vless://a1b2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d@10.10.0.60:8080?type=tcp&security=none#VLESS-Plain-Direct"
 	profile, err := parser.ParseURI(raw)
 	if err != nil {
 		t.Fatalf("failed to parse URI: %v", err)

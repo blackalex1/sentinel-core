@@ -4,7 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
 	"github.com/blackalex1/sentinel-core/pkg/ast"
+	"github.com/blackalex1/sentinel-core/pkg/compiler/singbox/common"
+	"github.com/blackalex1/sentinel-core/pkg/compiler/singbox/dns"
+	"github.com/blackalex1/sentinel-core/pkg/compiler/singbox/inbounds"
+	"github.com/blackalex1/sentinel-core/pkg/compiler/singbox/outbounds"
+	"github.com/blackalex1/sentinel-core/pkg/compiler/singbox/routing"
 	"github.com/blackalex1/sentinel-core/pkg/matrix"
 )
 
@@ -48,12 +54,15 @@ func (c *Compiler) Compile(spec *ast.ConfigSpec) (string, []matrix.NegotiationWa
 				tag = fmt.Sprintf("chain-%d-%s", i+1, node.Name)
 			}
 
-			outboundObj, err := BuildSingBoxOutboundWithTag(tag, adaptedNode)
+			hopNode := stripInheritedChainDialer(adaptedNode)
+			outboundObj, err := outbounds.BuildWithTag(tag, hopNode)
 			if err != nil {
 				return "", nil, fmt.Errorf("failed to build chain hop %d outbound: %w", i+1, err)
 			}
 
-			if i > 0 {
+			if i == 0 {
+				delete(outboundObj, "detour")
+			} else {
 				prevTag := fmt.Sprintf("chain-hop-%d", i)
 				if spec.ChainNodes[i-1].Name != "" {
 					prevTag = fmt.Sprintf("chain-%d-%s", i, spec.ChainNodes[i-1].Name)
@@ -77,22 +86,22 @@ func (c *Compiler) Compile(spec *ast.ConfigSpec) (string, []matrix.NegotiationWa
 
 		hasClashAPI := spec.ClashAPIAddress != ""
 		if len(adaptedNode.BackupProfiles) > 0 {
-			fallbackOb, compiledNodes, err := BuildSingboxMultiNodeFallbackWithMode(adaptedNode, adaptedNode.BackupProfiles, hasClashAPI)
+			fallbackOb, compiledNodes, err := outbounds.BuildMultiNodeFallbackWithMode(adaptedNode, adaptedNode.BackupProfiles, hasClashAPI)
 			if err != nil {
 				return "", nil, err
 			}
 			primaryOutbounds = append(primaryOutbounds, fallbackOb)
 			primaryOutbounds = append(primaryOutbounds, compiledNodes...)
-			allWarnings = append(allWarnings, CollectFallbackStrategyWarnings(adaptedNode.FallbackStrategy, hasClashAPI)...)
+			allWarnings = append(allWarnings, common.CollectFallbackStrategyWarnings(adaptedNode.FallbackStrategy, hasClashAPI)...)
 		} else if len(adaptedNode.BackupOutbounds) > 0 {
-			fallbackOb, primaryNodeObj, err := BuildSingboxNodeFallbackWithMode(adaptedNode, hasClashAPI)
+			fallbackOb, primaryNodeObj, err := outbounds.BuildNodeFallbackWithMode(adaptedNode, hasClashAPI)
 			if err != nil {
 				return "", nil, err
 			}
 			primaryOutbounds = append(primaryOutbounds, fallbackOb, primaryNodeObj)
-			allWarnings = append(allWarnings, CollectFallbackStrategyWarnings(adaptedNode.FallbackStrategy, hasClashAPI)...)
+			allWarnings = append(allWarnings, common.CollectFallbackStrategyWarnings(adaptedNode.FallbackStrategy, hasClashAPI)...)
 		} else {
-			outboundObj, err := BuildSingBoxOutbound(adaptedNode)
+			outboundObj, err := outbounds.Build(adaptedNode)
 			if err != nil {
 				return "", nil, fmt.Errorf("failed to build sing-box primary outbound: %w", err)
 			}
@@ -100,18 +109,46 @@ func (c *Compiler) Compile(spec *ast.ConfigSpec) (string, []matrix.NegotiationWa
 		}
 	}
 
-	// 2. Build Inbounds
-	inbounds := BuildSingBoxInbounds(spec)
-
-	// 3. Build Outbounds (Direct, Block + Server nodes)
-	outbounds := make([]map[string]interface{}, 0)
-	if len(primaryOutbounds) > 0 {
-		outbounds = append(outbounds, primaryOutbounds...)
+	// 2. Build Inbounds, Server Endpoints & Certificate Providers
+	inboundsList, serverEndpoints, certProviders, err := inbounds.BuildFull(spec)
+	if err != nil {
+		return "", nil, err
 	}
-	outbounds = append(outbounds,
-		map[string]interface{}{"type": "direct", "tag": "direct"},
-		map[string]interface{}{"type": "block", "tag": "block"},
-	)
+
+	// 3. Build Outbounds (Direct, Conditional Block + Server nodes)
+	outboundsList := make([]map[string]interface{}, 0)
+	if len(primaryOutbounds) > 0 {
+		outboundsList = append(outboundsList, primaryOutbounds...)
+	}
+
+	// 4. Build DNS (modern format for Sing-box 1.12+)
+	dnsConfig := dns.Build(spec)
+
+	// 5. Build Routing (domain rule sets also resolve against spec.WorkDir)
+	routeConfig, httpClients, err := routing.BuildRoute(spec)
+	if err != nil {
+		return "", nil, err
+	}
+
+	needsBlockOutbound := false
+	if finalTag, _ := routeConfig["final"].(string); finalTag == "block" {
+		needsBlockOutbound = true
+	}
+	if !needsBlockOutbound {
+		if rawRules, ok := routeConfig["rules"].([]map[string]interface{}); ok {
+			for _, rr := range rawRules {
+				if ob, _ := rr["outbound"].(string); ob == "block" {
+					needsBlockOutbound = true
+					break
+				}
+			}
+		}
+	}
+
+	outboundsList = append(outboundsList, map[string]interface{}{"type": "direct", "tag": "direct"})
+	if needsBlockOutbound {
+		outboundsList = append(outboundsList, map[string]interface{}{"type": "block", "tag": "block"})
+	}
 
 	if spec.Routing != nil && len(spec.Routing.Outbounds) > 0 {
 		for _, ob := range spec.Routing.Outbounds {
@@ -120,44 +157,43 @@ func (c *Compiler) Compile(spec *ast.ConfigSpec) (string, []matrix.NegotiationWa
 				continue
 			}
 			if obType, ok := ob["type"].(string); ok && obType != "" {
-				outbounds = append(outbounds, ob)
+				outboundsList = append(outboundsList, ob)
 				continue
 			}
 
 			hasClashAPI := spec.ClashAPIAddress != ""
-			if fallbackOb, primaryCompiled, strategy, hasFallback := BuildSingboxRawFallbackWithMode(ob, hasClashAPI); hasFallback {
-				outbounds = append(outbounds, fallbackOb)
+			if fallbackOb, primaryCompiled, strategy, hasFallback := outbounds.BuildRawFallbackWithMode(ob, hasClashAPI); hasFallback {
+				outboundsList = append(outboundsList, fallbackOb)
 				if primaryCompiled != nil {
-					outbounds = append(outbounds, primaryCompiled)
+					outboundsList = append(outboundsList, primaryCompiled)
 				}
-				allWarnings = append(allWarnings, CollectFallbackStrategyWarnings(strategy, hasClashAPI)...)
+				allWarnings = append(allWarnings, common.CollectFallbackStrategyWarnings(strategy, hasClashAPI)...)
 			} else {
-				outboundObj := CompileRawOutboundToSingbox(ob)
+				outboundObj := outbounds.CompileRaw(ob)
 				if outboundObj != nil {
-					outbounds = append(outbounds, outboundObj)
+					outboundsList = append(outboundsList, outboundObj)
 				}
 			}
 		}
 	}
 
 	// 3.1 Extract endpoints (e.g. WireGuard in Sing-box 1.12+)
-	var endpoints []map[string]interface{}
+	endpoints := append([]map[string]interface{}{}, serverEndpoints...)
 	var finalOutbounds []map[string]interface{}
-	for _, ob := range outbounds {
+	for _, ob := range outboundsList {
 		if obType, ok := ob["type"].(string); ok && obType == "wireguard" {
 			endpoints = append(endpoints, ob)
 		} else {
 			finalOutbounds = append(finalOutbounds, ob)
 		}
 	}
-	outbounds = finalOutbounds
+	outboundsList = finalOutbounds
 
-	// 4. Build DNS (modern format for Sing-box 1.12+)
-	dnsConfig := buildSingBoxDNS(spec)
-
-	// 5. Build Routing
-	isV112 := strings.HasPrefix(spec.CoreVersion, "1.12") || strings.HasPrefix(spec.CoreVersion, "v1.12") || strings.HasPrefix(spec.CoreVersion, "1.13")
-	routeConfig, httpClients := BuildSingBoxRoute(spec, isV112)
+	if spec.StrictMode {
+		if err := common.ValidateOutboundsStrict(outboundsList); err != nil {
+			return "", nil, err
+		}
+	}
 
 	// 6. Log Level
 	logLevel := strings.ToLower(strings.TrimSpace(spec.LogLevel))
@@ -177,8 +213,8 @@ func (c *Compiler) Compile(spec *ast.ConfigSpec) (string, []matrix.NegotiationWa
 	configObj := map[string]interface{}{
 		"log":       logMap,
 		"dns":       dnsConfig,
-		"inbounds":  inbounds,
-		"outbounds": outbounds,
+		"inbounds":  inboundsList,
+		"outbounds": outboundsList,
 		"route":     routeConfig,
 	}
 
@@ -186,15 +222,23 @@ func (c *Compiler) Compile(spec *ast.ConfigSpec) (string, []matrix.NegotiationWa
 		configObj["http_clients"] = httpClients
 	}
 
+	if len(certProviders) > 0 {
+		configObj["certificate_providers"] = certProviders
+	}
+
 	if len(endpoints) > 0 {
 		configObj["endpoints"] = endpoints
 	}
 
 	// 7. Experimental block (Cache File & Clash API)
+	cachePath, err := common.ResolveSingBoxDataPath(spec.WorkDir, "cache.db")
+	if err != nil {
+		return "", nil, err
+	}
 	expObj := map[string]interface{}{
 		"cache_file": map[string]interface{}{
 			"enabled": true,
-			"path":    "cache.db",
+			"path":    cachePath,
 		},
 	}
 	if spec.ClashAPIAddress != "" {
@@ -212,188 +256,23 @@ func (c *Compiler) Compile(spec *ast.ConfigSpec) (string, []matrix.NegotiationWa
 	return string(jsonBytes), allWarnings, nil
 }
 
-func parseSingboxDNSServer(tag string, serverURL string, detour string) map[string]interface{} {
-	obj := map[string]interface{}{
-		"tag": tag,
+// stripInheritedChainDialer clones node without stale Detour/DialerProxy references so ChainNodes explicitly govern hop linking.
+func stripInheritedChainDialer(node *ast.ServerProfile) *ast.ServerProfile {
+	if node == nil {
+		return nil
 	}
-	if detour != "" {
-		obj["detour"] = detour
-	}
-
-	if strings.HasPrefix(serverURL, "https://") {
-		obj["type"] = "https"
-		trimmed := strings.TrimPrefix(serverURL, "https://")
-		parts := strings.SplitN(trimmed, "/", 2)
-		hostPart := parts[0]
-		if len(parts) > 1 && parts[1] != "" {
-			obj["path"] = "/" + parts[1]
-		}
-		obj["server_port"] = 443
-
-		knownIPs := map[string]string{
-			"dns.google":                "8.8.8.8",
-			"cloudflare-dns.com":        "1.1.1.1",
-			"one.one.one.one":           "1.1.1.1",
-			"dns.adguard-dns.com":       "94.140.14.14",
-			"dns.yandex.ru":             "77.88.8.8",
-			"common.dot.dns.yandex.net": "77.88.8.8",
-		}
-		knownDomainsForIP := map[string]string{
-			"8.8.8.8":      "dns.google",
-			"8.8.4.4":      "dns.google",
-			"1.1.1.1":      "cloudflare-dns.com",
-			"1.0.0.1":      "cloudflare-dns.com",
-			"94.140.14.14": "dns.adguard-dns.com",
-			"77.88.8.8":    "dns.yandex.ru",
-		}
-		if ip, ok := knownIPs[hostPart]; ok {
-			obj["server"] = ip
-			obj["tls"] = map[string]interface{}{
-				"enabled":     true,
-				"server_name": hostPart,
-			}
-		} else if sni, ok := knownDomainsForIP[hostPart]; ok {
-			obj["server"] = hostPart
-			obj["tls"] = map[string]interface{}{
-				"enabled":     true,
-				"server_name": sni,
-			}
-		} else {
-			obj["server"] = hostPart
-		}
-	} else if strings.HasPrefix(serverURL, "tls://") {
-		obj["type"] = "tls"
-		obj["server"] = strings.TrimPrefix(serverURL, "tls://")
-		obj["server_port"] = 853
-	} else if strings.HasPrefix(serverURL, "tcp://") {
-		obj["type"] = "tcp"
-		obj["server"] = strings.TrimPrefix(serverURL, "tcp://")
-		obj["server_port"] = 53
-	} else if strings.HasPrefix(serverURL, "udp://") {
-		obj["type"] = "udp"
-		obj["server"] = strings.TrimPrefix(serverURL, "udp://")
-		obj["server_port"] = 53
-	} else {
-		// Plain IP or host without scheme
-		obj["type"] = "udp"
-		obj["server"] = serverURL
-		obj["server_port"] = 53
-	}
-	return obj
-}
-
-func buildSingBoxDNS(spec *ast.ConfigSpec) map[string]interface{} {
-	remoteDNS := "https://1.1.1.1/dns-query"
-	directDNS := "8.8.8.8"
-	strategy := "ipv4_only"
-
-	if spec.DNS != nil {
-		if len(spec.DNS.Servers) > 0 {
-			remoteDNS = spec.DNS.Servers[0]
-			if len(spec.DNS.Servers) > 1 {
-				directDNS = spec.DNS.Servers[1]
-			}
-		}
-		if spec.DNS.RemoteServer != "" {
-			remoteDNS = spec.DNS.RemoteServer
-		}
-		if spec.DNS.DirectServer != "" {
-			directDNS = spec.DNS.DirectServer
-		}
-		if spec.DNS.Strategy != "" {
-			strategy = spec.DNS.Strategy
-		}
-	}
-
-	// Direct DNS for local resolution should never use HTTPS DoH without a proxy (causes timeouts in restricted networks).
-	// Normalize common public resolvers specified as DoH back to fast UDP port 53.
-	if strings.HasPrefix(directDNS, "https://8.8.8.8") || strings.HasPrefix(directDNS, "https://dns.google") {
-		directDNS = "8.8.8.8"
-	} else if strings.HasPrefix(directDNS, "https://77.88.8.8") || strings.HasPrefix(directDNS, "https://dns.yandex") {
-		directDNS = "77.88.8.8"
-	}
-
-	directServerObj := parseSingboxDNSServer("dns-direct", directDNS, "")
-	servers := []map[string]interface{}{directServerObj}
-
-	finalDNS := "dns-direct"
-	dnsRules := []map[string]interface{}{}
-
-	detourTag := ""
-	if len(spec.ChainNodes) >= 2 {
-		lastNode := spec.ChainNodes[len(spec.ChainNodes)-1]
-		detourTag = fmt.Sprintf("chain-hop-%d", len(spec.ChainNodes))
-		if lastNode.Name != "" {
-			detourTag = fmt.Sprintf("chain-%d-%s", len(spec.ChainNodes), lastNode.Name)
-		}
-	} else if spec.ServerNode != nil {
-		if spec.ServerNode.Name != "" {
-			detourTag = spec.ServerNode.Name
-		} else {
-			detourTag = "proxy"
-		}
-	} else if spec.Routing != nil && len(spec.Routing.Outbounds) > 0 {
-		for _, ob := range spec.Routing.Outbounds {
-			t, _ := ob["tag"].(string)
-			if t == "" || t == "direct" || t == "block" || t == "custom-direct" || t == "custom-block" {
+	cp := *node
+	cp.Detour = ""
+	cp.DialerProxy = ""
+	if len(node.Extra) > 0 {
+		extra := make(map[string]interface{}, len(node.Extra))
+		for k, v := range node.Extra {
+			if k == "detour" || k == "dialerProxy" || k == "dialer_proxy" {
 				continue
 			}
-			obType, _ := ob["type"].(string)
-			sMap := parseMapOrJSON(ob["settings"])
-			validBackups, _, _, _ := ExtractSingboxFallbackSettings(sMap, t)
-			if obType == "urltest" || obType == "selector" || len(validBackups) > 0 {
-				detourTag = t
-				break
-			}
+			extra[k] = v
 		}
-		if detourTag == "" {
-			for _, ob := range spec.Routing.Outbounds {
-				t, _ := ob["tag"].(string)
-				if t != "" && t != "direct" && t != "block" && t != "custom-direct" && t != "custom-block" {
-					detourTag = t
-					break
-				}
-			}
-		}
+		cp.Extra = extra
 	}
-
-	if detourTag != "" {
-		remoteServerObj := parseSingboxDNSServer("dns-remote", remoteDNS, detourTag)
-		servers = append([]map[string]interface{}{remoteServerObj}, directServerObj)
-		finalDNS = "dns-remote"
-
-		dnsRules = append(dnsRules, map[string]interface{}{
-			"domain_suffix": []string{".ru", ".su", ".рф", ".xn--p1ai"},
-			"server":        "dns-direct",
-		})
-	} else if spec.DNS != nil && spec.DNS.DirectServer == "" && spec.DNS.RemoteServer != "" {
-		directDNS = spec.DNS.RemoteServer
-		directServerObj = parseSingboxDNSServer("dns-direct", directDNS, "")
-		servers = []map[string]interface{}{directServerObj}
-	}
-
-	if spec.DNS != nil && spec.DNS.FinalServer != "" {
-		finalDNS = spec.DNS.FinalServer
-	}
-
-	// Validate that finalDNS exists in servers list to prevent Sing-box startup panic
-	hasFinal := false
-	for _, s := range servers {
-		if tag, ok := s["tag"].(string); ok && tag == finalDNS {
-			hasFinal = true
-			break
-		}
-	}
-	if !hasFinal && len(servers) > 0 {
-		if tag, ok := servers[0]["tag"].(string); ok {
-			finalDNS = tag
-		}
-	}
-
-	return map[string]interface{}{
-		"servers":  servers,
-		"rules":    dnsRules,
-		"final":    finalDNS,
-		"strategy": strategy,
-	}
+	return &cp
 }

@@ -3,6 +3,7 @@ package xray
 import (
 	"github.com/blackalex1/sentinel-core/pkg/ast"
 	"github.com/blackalex1/sentinel-core/pkg/i18n"
+	"github.com/blackalex1/sentinel-core/pkg/matrix/fields/inbound"
 	"github.com/blackalex1/sentinel-core/pkg/matrix/types"
 )
 
@@ -22,7 +23,9 @@ func GetShadowsocksCapability(lang string) types.ProtocolCapability {
 			"aes-128-gcm",
 			"aes-256-gcm",
 			"chacha20-ietf-poly1305",
+			"xchacha20-ietf-poly1305",
 		},
-		Tabs: []string{"basic", "protocol", "sniffing", "advanced"},
+		Tabs:           []string{"basic", "protocol", "sniffing", "advanced"},
+		TabDefinitions: inbound.BuildShadowsocksTabDefinitions(lang),
 	}
 }

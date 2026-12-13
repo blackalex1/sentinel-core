@@ -7,8 +7,8 @@
 ## 🚀 Key Features
 
 * **Universal Multi-Core Compilers**:
-  * **Sing-box** (v1.12+ and v1.13+ with modern `rule_set`, `hijack-dns`, `default_domain_resolver`, TUN, Mobile VPN loopback).
-  * **Xray-core** (VLESS Reality, Post-Quantum `X25519Kyber768`, XTLS-Vision, Sniffing, Domain/IP routing).
+  * **Sing-box** (v1.12+–v1.14+ with modern `rule_set`, `hijack-dns`, `default_domain_resolver`, TUN, Mobile VPN loopback).
+  * **Xray-core** (VLESS Reality, Post-Quantum `ML-KEM-768`, XTLS-Vision, Sniffing, Domain/IP routing).
   * **Hysteria 2** (Official server compiler with HTTP Webhook Auth backend, UDP Port Hopping `20000:50000`, Salamander Obfs, and local Xray routing forward).
 * **Single Source of Truth Presets**:
   * Clean, atomic routing rules (`ru.json`, `bittorrent.json`, `ads.json`, `cn.json`, `us.json`, `ip_checkers.json`).
@@ -42,8 +42,8 @@ go test -v ./...
 # Build CLI binary
 go build -o bin/sentinel-core ./cmd/cli
 
-# Build C-Shared Library for Mobile/Desktop FFI
-go build -buildmode=c-shared -o bin/libsentinel_core.so ./cmd/cshared
+# Build C-Shared Library for Panel / Desktop FFI (libsentinel-core-{os}-{arch}.{so|dll})
+go build -buildmode=c-shared -o bin/libsentinel-core-linux-amd64.so ./cmd/cshared
 ```
 
 ---

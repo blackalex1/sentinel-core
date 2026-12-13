@@ -33,10 +33,15 @@ func ResetSingBoxCumulativeTraffic() {
 
 // CheckSingBoxStatus checks if Sing-box Clash API is responding.
 func CheckSingBoxStatus(clashAddr string) bool {
+	return CheckSingBoxStatusWithSecret(clashAddr, "")
+}
+
+// CheckSingBoxStatusWithSecret checks Sing-box Clash API availability with an optional Bearer secret.
+func CheckSingBoxStatusWithSecret(clashAddr, clashSecret string) bool {
 	if clashAddr == "" {
 		clashAddr = "127.0.0.1:9090"
 	}
-	resp, err := localHTTPClient.Get("http://" + clashAddr + "/connections")
+	resp, err := clashHTTPRequest(localHTTPClient, http.MethodGet, "http://"+clashAddr+"/connections", clashSecret, nil, nil)
 	if err == nil {
 		_ = resp.Body.Close()
 		if resp.StatusCode == http.StatusOK {
@@ -48,13 +53,18 @@ func CheckSingBoxStatus(clashAddr string) bool {
 
 // FetchSingBoxTraffic queries Sing-box Clash API /connections endpoint and calculates per-client stats.
 func FetchSingBoxTraffic(clashAddr string) (map[string]ClientTraffic, error) {
+	return FetchSingBoxTrafficWithSecret(clashAddr, "")
+}
+
+// FetchSingBoxTrafficWithSecret queries Sing-box Clash API /connections with an optional Bearer secret.
+func FetchSingBoxTrafficWithSecret(clashAddr, clashSecret string) (map[string]ClientTraffic, error) {
 	result := make(map[string]ClientTraffic)
 	if clashAddr == "" {
 		clashAddr = "127.0.0.1:9090"
 	}
 
-	url := fmt.Sprintf("http://%s/connections", clashAddr)
-	resp, err := localHTTPClient.Get(url)
+	reqURL := fmt.Sprintf("http://%s/connections", clashAddr)
+	resp, err := clashHTTPRequest(localHTTPClient, http.MethodGet, reqURL, clashSecret, nil, nil)
 	if err == nil {
 		defer closeQuietly(resp.Body)
 	}
@@ -114,9 +124,6 @@ func FetchSingBoxTraffic(clashAddr string) (map[string]ClientTraffic, error) {
 			email = GetSessionTracker().ResolveSingBoxUser(conn.Metadata.SourceIP, conn.Metadata.SourcePort)
 		}
 		email = strings.TrimSpace(email)
-		if email == "" && (conn.Metadata.SourceIP == "" || conn.Metadata.SourceIP == "127.0.0.1") {
-			email = sbLastSeenUser[clashAddr]
-		}
 		deltaUp, deltaDown := updateSingBoxConnDelta(connID, conn.Upload, conn.Download)
 		activeDeltasUp += deltaUp
 		activeDeltasDown += deltaDown
@@ -182,35 +189,6 @@ func FetchSingBoxTraffic(clashAddr string) (map[string]ClientTraffic, error) {
 	}
 
 	return result, nil
-}
-
-type clashConnSnapshot struct {
-	ID       string   `json:"id"`
-	Download int64    `json:"download"`
-	Upload   int64    `json:"upload"`
-	User     string   `json:"user"`
-	Username string   `json:"username"`
-	Email    string   `json:"email"`
-	UUID     string   `json:"uuid"`
-	Chains   []string `json:"chains"`
-	Metadata struct {
-		User        string   `json:"user"`
-		InboundUser string   `json:"inboundUser"`
-		ClientUser  string   `json:"clientUser"`
-		Username    string   `json:"username"`
-		AuthUser    string   `json:"auth_user"`
-		Name        string   `json:"name"`
-		Email       string   `json:"email"`
-		Client      string   `json:"client"`
-		UUID        string   `json:"uuid"`
-		Outbound    string   `json:"outbound"`
-		Chains      []string `json:"chains"`
-		SourceIP    string   `json:"sourceIP"`
-		SourcePort  string   `json:"sourcePort"`
-		Source_IP   string   `json:"source_ip"`
-		ClientIP    string   `json:"clientIP"`
-		RemoteHost  string   `json:"host"`
-	} `json:"metadata"`
 }
 
 func extractSingBoxConnUser(conn clashConnSnapshot) string {
@@ -352,6 +330,11 @@ func resolveClosedTrafficTargets(clashAddr string, addrMap map[string]*ClientTra
 
 // CloseSingBoxConnections sends DELETE requests to Clash API for active connections of a specified user.
 func CloseSingBoxConnections(clashAddr string, email string) error {
+	return CloseSingBoxConnectionsWithSecret(clashAddr, "", email)
+}
+
+// CloseSingBoxConnectionsWithSecret sends authenticated DELETE requests to Clash API for active user connections.
+func CloseSingBoxConnectionsWithSecret(clashAddr, clashSecret, email string) error {
 	if clashAddr == "" {
 		clashAddr = "127.0.0.1:9090"
 	}
@@ -359,11 +342,15 @@ func CloseSingBoxConnections(clashAddr string, email string) error {
 	apiURL := fmt.Sprintf("http://%s/connections", clashAddr)
 	client := &http.Client{Timeout: 150 * time.Millisecond}
 
-	resp, err := client.Get(apiURL)
+	resp, err := clashHTTPRequest(client, http.MethodGet, apiURL, clashSecret, nil, nil)
 	if err != nil {
 		return err
 	}
 	defer closeQuietly(resp.Body)
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("clash GET /connections returned status %d", resp.StatusCode)
+	}
 
 	var data struct {
 		Connections []clashConnSnapshot `json:"connections"`
@@ -373,16 +360,26 @@ func CloseSingBoxConnections(clashAddr string, email string) error {
 		return err
 	}
 
+	sbTrafficMu.RLock()
+	connUserSnapshot := make(map[string]string, len(sbConnUser))
+	for k, v := range sbConnUser {
+		connUserSnapshot[k] = v
+	}
+	sbTrafficMu.RUnlock()
+
 	for _, conn := range data.Connections {
-		cUser := extractSingBoxConnUser(conn)
-		if strings.EqualFold(strings.TrimSpace(cUser), email) {
+		cUser := strings.TrimSpace(extractSingBoxConnUser(conn))
+		if cUser == "" {
+			cUser = strings.TrimSpace(connUserSnapshot[conn.ID])
+		}
+		if cUser == "" {
+			cUser = strings.TrimSpace(GetSessionTracker().ResolveSingBoxUser(conn.Metadata.SourceIP, conn.Metadata.SourcePort))
+		}
+		if email == "" || strings.EqualFold(cUser, email) {
 			delURL := fmt.Sprintf("http://%s/connections/%s", clashAddr, url.PathEscape(conn.ID))
-			delReq, err := http.NewRequest(http.MethodDelete, delURL, nil)
+			delResp, err := clashHTTPRequest(client, http.MethodDelete, delURL, clashSecret, nil, nil)
 			if err == nil {
-				delResp, err := client.Do(delReq)
-				if err == nil {
-					closeQuietly(delResp.Body)
-				}
+				closeQuietly(delResp.Body)
 			}
 		}
 	}

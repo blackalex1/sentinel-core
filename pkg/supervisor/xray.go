@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,6 +58,12 @@ func QueryXrayStats(statsAddr string) (map[string]ClientTraffic, error) {
 	if strings.HasPrefix(statsAddr, "-") || strings.ContainsAny(statsAddr, " \t\r\n'\"`;&|$(){}") {
 		return result, fmt.Errorf("invalid statsAddr: %q", statsAddr)
 	}
+
+	probeConn, dialErr := net.DialTimeout("tcp", statsAddr, 80*time.Millisecond)
+	if dialErr != nil {
+		return result, dialErr
+	}
+	_ = probeConn.Close()
 
 	xrayBin := filepath.Clean(findXrayBinary())
 	if strings.ContainsAny(xrayBin, "\x00\r\n`|;&$") {
@@ -142,6 +149,10 @@ func FetchXrayTraffic(statsAddr string) (map[string]ClientTraffic, error) {
 		if !strings.Contains(line, "accepted") || !strings.Contains(line, "email: ") {
 			continue
 		}
+		// Internal Hysteria -> Xray bridge inbounds (inbound-*-socks) should not create phantom Xray client sessions.
+		if strings.Contains(line, "inbound-") && (strings.Contains(line, "-socks ->") || strings.Contains(line, "-socks >>")) {
+			continue
+		}
 		parts := strings.Split(line, "email: ")
 		if len(parts) < 2 {
 			continue
@@ -196,6 +207,52 @@ func FetchXrayTraffic(statsAddr string) (map[string]ClientTraffic, error) {
 	return result, nil
 }
 
+func queryXrayInboundTags(xrayBin, apiAddr string) []string {
+	defaults := []string{"vless-in", "vmess-in", "trojan-in", "shadowsocks-in"}
+	if strings.HasPrefix(apiAddr, "-") || strings.ContainsAny(apiAddr, " \t\r\n'\"`;&|$(){}") {
+		return defaults
+	}
+	cleanBin := filepath.Clean(xrayBin)
+	if cleanBin == "" || strings.ContainsAny(cleanBin, "\x00\r\n`|;&$") {
+		return defaults
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
+	cmd := exec.CommandContext(ctx, cleanBin, "api", "lsi", "--server="+apiAddr, "--isOnlyTags=true")
+	out, err := cmd.Output()
+	if err != nil {
+		return defaults
+	}
+
+	var data struct {
+		Inbounds []struct {
+			Tag string `json:"tag"`
+		} `json:"inbounds"`
+	}
+	var tags []string
+	if json.Unmarshal(out, &data) == nil && len(data.Inbounds) > 0 {
+		for _, ib := range data.Inbounds {
+			if ib.Tag != "" && ib.Tag != "api" {
+				tags = append(tags, ib.Tag)
+			}
+		}
+	} else {
+		for _, line := range strings.Split(string(out), "\n") {
+			t := strings.TrimSpace(strings.Trim(line, `",[]{} `))
+			if t != "" && t != "api" && !strings.Contains(t, "{") && !strings.Contains(t, ":") {
+				tags = append(tags, t)
+			}
+		}
+	}
+	if len(tags) == 0 {
+		return defaults
+	}
+	return tags
+}
+
 // KickXrayClient removes the user from Xray inbound via HandlerService API.
 func KickXrayClient(apiAddr string, inboundTags []string, email string) error {
 	if email == "" {
@@ -204,22 +261,57 @@ func KickXrayClient(apiAddr string, inboundTags []string, email string) error {
 	if apiAddr == "" {
 		apiAddr = "127.0.0.1:10085"
 	}
-	if len(inboundTags) == 0 {
-		inboundTags = []string{"vless-in", "vmess-in", "trojan-in", "shadowsocks-in"}
+	if strings.HasPrefix(apiAddr, "-") || strings.ContainsAny(apiAddr, " \t\r\n'\"`;&|$(){}") {
+		return fmt.Errorf("invalid apiAddr: %q", apiAddr)
+	}
+	if strings.HasPrefix(email, "-") || strings.ContainsAny(email, "\x00\r\n`|;&$") {
+		return fmt.Errorf("invalid email for xray api kick")
 	}
 
+	xrayBin := findXrayBinary()
+	if len(inboundTags) == 0 {
+		inboundTags = queryXrayInboundTags(xrayBin, apiAddr)
+	}
+
+	var lastErr error
+	succeeded := false
 	for _, tag := range inboundTags {
-		pm := GetProcessManager()
-		xrayPath := pm.GetBinaryPath("xray")
-		if xrayPath != "" {
-			_ = execXrayAPI(xrayPath, apiAddr, tag, email)
+		if tag == "" || strings.HasPrefix(tag, "-") || strings.ContainsAny(tag, "\x00\r\n`|;&$") {
+			continue
+		}
+		if err := execXrayAPI(xrayBin, apiAddr, tag, email); err == nil {
+			succeeded = true
+		} else {
+			lastErr = err
 		}
 	}
 
+	if !succeeded && lastErr != nil {
+		return lastErr
+	}
 	return nil
 }
 
 func execXrayAPI(xrayPath, apiAddr, tag, email string) error {
-	// Dispatches RemoveUserOperation to Xray-core
+	cleanBin := filepath.Clean(xrayPath)
+	if cleanBin == "" || strings.ContainsAny(cleanBin, "\x00\r\n`|;&$") {
+		return fmt.Errorf("invalid xray binary: %q", xrayPath)
+	}
+	if strings.HasPrefix(apiAddr, "-") || strings.ContainsAny(apiAddr, " \t\r\n'\"`;&|$(){}") {
+		return fmt.Errorf("invalid apiAddr: %q", apiAddr)
+	}
+	if tag == "" || email == "" {
+		return fmt.Errorf("inbound tag and email are required")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
+	cmd := exec.CommandContext(ctx, cleanBin, "api", "rmu", "--server="+apiAddr, "-tag="+tag, email)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("xray api rmu failed (tag=%s): %w: %s", tag, err, strings.TrimSpace(string(out)))
+	}
 	return nil
 }

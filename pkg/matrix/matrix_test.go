@@ -257,3 +257,192 @@ func TestGetConfigurationSchema_Comprehensive(t *testing.T) {
 		t.Errorf("expected German fallback to Russian schema")
 	}
 }
+
+func TestMatrix_RegressionFixes(t *testing.T) {
+	if isVersionGe("1.9.0", "1.12.0") {
+		t.Errorf("expected 1.9.0 < 1.12.0")
+	}
+	if !isVersionGe("1.14.0", "1.12.0") {
+		t.Errorf("expected 1.14.0 >= 1.12.0")
+	}
+
+	xhttpNode := &ast.ServerProfile{
+		Protocol:  ast.ProtoVLESS,
+		Address:   "example.com",
+		Port:      443,
+		Transport: ast.TransportXHTTP,
+	}
+	negotiator := NewNegotiator()
+	if _, _, err := negotiator.Negotiate(xhttpNode, ast.CoreSingBox, "1.14.0", true); err == nil {
+		t.Errorf("expected strict error for xhttp on Sing-box core")
+	}
+	adapted, warnings, err := negotiator.Negotiate(xhttpNode, ast.CoreSingBox, "1.14.0", false)
+	if err != nil {
+		t.Fatalf("unexpected non-strict negotiate error: %v", err)
+	}
+	if adapted.Transport == ast.TransportXHTTP || len(warnings) == 0 {
+		t.Errorf("expected xhttp downgrade warning and transport fallback, adapted=%+v warnings=%+v", adapted, warnings)
+	}
+}
+
+func TestMatrix_XrayAllowInsecureWarningAndPin(t *testing.T) {
+	negotiator := NewNegotiator()
+
+	// Unpinned TLS + Insecure on Xray emits warning recommending pinnedPeerCertSha256
+	tlsNode := &ast.ServerProfile{
+		Protocol: ast.ProtoVLESS,
+		Address:  "example.com",
+		Port:     443,
+		Security: ast.SecurityTLS,
+		Insecure: true,
+	}
+	_, warnings, err := negotiator.Negotiate(tlsNode, ast.CoreXray, "26.3.27", true)
+	if err != nil {
+		t.Fatalf("unexpected strict error for unpinned TLS warning: %v", err)
+	}
+	foundPinWarning := false
+	for _, w := range warnings {
+		if w.Action == "XRAY_ALLOW_INSECURE_REQUIRES_PIN_SHA256" && w.Feature == FeaturePinnedCertSHA256 {
+			foundPinWarning = true
+		}
+	}
+	if !foundPinWarning {
+		t.Errorf("expected XRAY_ALLOW_INSECURE_REQUIRES_PIN_SHA256 warning, got: %+v", warnings)
+	}
+
+	// Unpinned Hysteria2 + Insecure on Xray also emits warning
+	hy2Node := &ast.ServerProfile{
+		Protocol: ast.ProtoHysteria2,
+		Address:  "example.com",
+		Port:     443,
+		Insecure: true,
+	}
+	_, warningsHy2, err := negotiator.Negotiate(hy2Node, ast.CoreXray, "26.3.27", false)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	foundHy2 := false
+	for _, w := range warningsHy2 {
+		if w.Action == "XRAY_ALLOW_INSECURE_REQUIRES_PIN_SHA256" {
+			foundHy2 = true
+		}
+	}
+	if !foundHy2 {
+		t.Errorf("expected XRAY_ALLOW_INSECURE_REQUIRES_PIN_SHA256 for Hysteria2 on Xray, got: %+v", warningsHy2)
+	}
+
+	// Pinned TLS on Xray produces no warning
+	pinnedNode := &ast.ServerProfile{
+		Protocol:             ast.ProtoVLESS,
+		Address:              "example.com",
+		Port:                 443,
+		Security:             ast.SecurityTLS,
+		Insecure:             true,
+		PinnedPeerCertSha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	}
+	_, warningsPinned, err := negotiator.Negotiate(pinnedNode, ast.CoreXray, "26.3.27", true)
+	if err != nil {
+		t.Fatalf("unexpected error for pinned node: %v", err)
+	}
+	for _, w := range warningsPinned {
+		if w.Action == "XRAY_ALLOW_INSECURE_REQUIRES_PIN_SHA256" {
+			t.Errorf("did not expect pin warning when PinnedPeerCertSha256 is set, got: %+v", warningsPinned)
+		}
+	}
+
+	// Reality + Insecure (non-TLS) and Sing-box TLS + Insecure produce no Xray pin warning
+	realityNode := &ast.ServerProfile{
+		Protocol: ast.ProtoVLESS,
+		Address:  "example.com",
+		Port:     443,
+		Security: ast.SecurityReality,
+		Insecure: true,
+	}
+	_, warningsReality, _ := negotiator.Negotiate(realityNode, ast.CoreXray, "26.3.27", false)
+	if len(warningsReality) != 0 {
+		t.Errorf("did not expect warning for Reality node, got: %+v", warningsReality)
+	}
+	_, warningsSB, _ := negotiator.Negotiate(tlsNode, ast.CoreSingBox, "1.12.0", true)
+	if len(warningsSB) != 0 {
+		t.Errorf("did not expect warning for Sing-box allowInsecure, got: %+v", warningsSB)
+	}
+}
+
+func TestMatrix_Negotiator_HTTPUpgradeMuxSalamanderPortHopping(t *testing.T) {
+	negotiator := NewNegotiator()
+
+	// 1. Hysteria2 core rejects/adapts HTTPUpgrade and Mux
+	hy2Unsupported := &ast.ServerProfile{
+		Protocol:  ast.ProtoHysteria2,
+		Address:   "hy2.example.com",
+		Port:      443,
+		Transport: ast.TransportHTTPUpgrade,
+		Mux:       true,
+	}
+	if _, _, err := negotiator.Negotiate(hy2Unsupported, ast.CoreHysteria2, "2.6.0", true); err == nil {
+		t.Errorf("expected strict error for httpupgrade/mux on native hysteria2")
+	}
+	adaptedHy2, warningsHy2, err := negotiator.Negotiate(hy2Unsupported, ast.CoreHysteria2, "2.6.0", false)
+	if err != nil {
+		t.Fatalf("unexpected non-strict hysteria2 negotiate error: %v", err)
+	}
+	if adaptedHy2.Transport != ast.TransportQUIC || adaptedHy2.Mux {
+		t.Errorf("expected quic transport and mux=false, got transport=%q mux=%v", adaptedHy2.Transport, adaptedHy2.Mux)
+	}
+	if len(warningsHy2) != 2 {
+		t.Errorf("expected 2 warnings (HTTPUpgrade + Mux), got: %+v", warningsHy2)
+	}
+
+	// 2. WireGuard core rejects/strips Salamander, PortHopping, HTTPUpgrade, and Mux
+	wgNode := &ast.ServerProfile{
+		Protocol:     ast.ProtoWireGuard,
+		Address:      "wg.example.com",
+		Port:         51820,
+		Transport:    ast.TransportHTTPUpgrade,
+		Mux:          true,
+		ObfsType:     "salamander",
+		ObfsPassword: "secret",
+		PortHopping:  "20000-30000",
+	}
+	if _, _, err := negotiator.Negotiate(wgNode, ast.CoreWireGuard, "", true); err == nil {
+		t.Errorf("expected strict error on wireguard core for unsupported transport/mux/salamander/porthopping")
+	}
+	adaptedWG, warningsWG, err := negotiator.Negotiate(wgNode, ast.CoreWireGuard, "", false)
+	if err != nil {
+		t.Fatalf("unexpected non-strict wireguard error: %v", err)
+	}
+	if adaptedWG.Mux || adaptedWG.ObfsType != "" || adaptedWG.ObfsPassword != "" || adaptedWG.PortHopping != "" || adaptedWG.Transport == ast.TransportHTTPUpgrade {
+		t.Errorf("expected unsupported features stripped on wireguard, got: %+v", adaptedWG)
+	}
+	if len(warningsWG) != 4 {
+		t.Errorf("expected 4 warnings (HTTPUpgrade, Mux, Salamander, PortHopping), got: %+v", warningsWG)
+	}
+
+	// 3. Xray < 26.10 emits non-fatal port hopping fallback warning; 26.10+ stays silent
+	hy2Xray := &ast.ServerProfile{
+		Protocol:             ast.ProtoHysteria2,
+		Address:              "hy2.example.com",
+		Port:                 443,
+		ObfsType:             "salamander",
+		ObfsPassword:         "secret",
+		PortHopping:          "20000-30000",
+		PinnedPeerCertSha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	}
+	_, warningsOldXray, err := negotiator.Negotiate(hy2Xray, ast.CoreXray, "26.3.27", true)
+	if err != nil {
+		t.Fatalf("expected Xray 26.3.27 Hysteria2 strict compile to succeed with fallback warning, got: %v", err)
+	}
+	foundHopWarn := false
+	for _, w := range warningsOldXray {
+		if w.Action == "XRAY_PORT_HOPPING_SINGLE_PORT_FALLBACK" {
+			foundHopWarn = true
+		}
+	}
+	if !foundHopWarn {
+		t.Errorf("expected XRAY_PORT_HOPPING_SINGLE_PORT_FALLBACK warning for Xray 26.3.27, got: %+v", warningsOldXray)
+	}
+	_, warningsNewXray, err := negotiator.Negotiate(hy2Xray, ast.CoreXray, "26.10.0", true)
+	if err != nil || len(warningsNewXray) != 0 {
+		t.Errorf("expected zero errors/warnings on Xray 26.10.0, err=%v warnings=%+v", err, warningsNewXray)
+	}
+}

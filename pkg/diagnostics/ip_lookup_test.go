@@ -53,3 +53,15 @@ func TestGetPublicIPWithMockServer(t *testing.T) {
 		t.Errorf("expected country code DE, got %s", info.CountryCode)
 	}
 }
+
+func TestExtractIPFromText_CompressedIPv6(t *testing.T) {
+	if got := extractIPFromText("Your public IP is 2001:db8::1\n"); got != "2001:db8::1" {
+		t.Errorf("expected '2001:db8::1', got %q", got)
+	}
+	if got := extractIPFromText("  fe80::1ff:fe23:4567:890a  "); got != "fe80::1ff:fe23:4567:890a" {
+		t.Errorf("expected compressed link-local IPv6, got %q", got)
+	}
+	if got := extractIPFromText("IPv4: 198.51.100.77"); got != "198.51.100.77" {
+		t.Errorf("expected '198.51.100.77', got %q", got)
+	}
+}

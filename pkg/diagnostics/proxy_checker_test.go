@@ -140,3 +140,90 @@ func TestBatchCheckProxiesSpeed(t *testing.T) {
 		t.Fatalf("batch check took too long: %v (expected < 3s)", elapsed)
 	}
 }
+
+func TestDiagnostics_Socks5AuthAndHTTPConnect(t *testing.T) {
+	// 1. Mock SOCKS5 server requiring RFC 1929 username/password auth (method 0x02)
+	socksLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen socks failed: %v", err)
+	}
+	defer socksLn.Close()
+	go func() {
+		for {
+			c, err := socksLn.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				buf := make([]byte, 32)
+				n, _ := conn.Read(buf)
+				if n < 3 || buf[0] != 0x05 {
+					return
+				}
+				_, _ = conn.Write([]byte{0x05, 0x02}) // require user/pass
+				n, _ = conn.Read(buf)
+				if n < 2 || buf[0] != 0x01 {
+					return
+				}
+				uLen := int(buf[1])
+				user := string(buf[2 : 2+uLen])
+				pLen := int(buf[2+uLen])
+				pass := string(buf[3+uLen : 3+uLen+pLen])
+				if user == "u1" && pass == "p1" {
+					_, _ = conn.Write([]byte{0x01, 0x00})
+				} else {
+					_, _ = conn.Write([]byte{0x01, 0x01})
+					return
+				}
+				n, _ = conn.Read(buf) // CONNECT request
+				if n <= 0 {
+					return
+				}
+				_, _ = conn.Write([]byte{0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 80})
+				httpBuf := make([]byte, 512)
+				hn, _ := conn.Read(httpBuf)
+				if hn > 0 {
+					_, _ = conn.Write([]byte("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"))
+				}
+			}(c)
+		}
+	}()
+
+	ok, _, err := CheckSocks5DirectWithAuth(socksLn.Addr().String(), "u1", "p1", "example.com", 80, false, 2*time.Second)
+	if !ok || err != nil {
+		t.Fatalf("expected authenticated SOCKS5 probe to succeed, got ok=%v err=%v", ok, err)
+	}
+	badOk, _, _ := CheckSocks5DirectWithAuth(socksLn.Addr().String(), "u1", "wrong", "example.com", 80, false, 2*time.Second)
+	if badOk {
+		t.Fatalf("expected invalid credentials SOCKS5 probe to fail")
+	}
+
+	// 2. Mock HTTP CONNECT proxy server
+	httpLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen http proxy failed: %v", err)
+	}
+	defer httpLn.Close()
+	go func() {
+		for {
+			c, err := httpLn.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				buf := make([]byte, 512)
+				n, _ := conn.Read(buf)
+				if n > 0 {
+					_, _ = conn.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
+				}
+			}(c)
+		}
+	}()
+
+	httpOk, _, err := CheckHTTPProxyDirect(httpLn.Addr().String(), "u1", "p1", "example.com", 80, false, false, 2*time.Second)
+	if !httpOk || err != nil {
+		t.Fatalf("expected HTTP CONNECT probe to succeed, got ok=%v err=%v", httpOk, err)
+	}
+}

@@ -83,6 +83,27 @@ func TestLogSearchHysteria(t *testing.T) {
 	if ipText != "203.0.113.5" {
 		t.Errorf("expected 203.0.113.5, got %q", ipText)
 	}
+
+	// 5. Hysteria 2 text logs with explicit RFC3339 timezone offsets (real v2 console output)
+	plus03Loc := time.FixedZone("UTC+3", 3*3600)
+	minus05Loc := time.FixedZone("UTC-5", -5*3600)
+	freshPlus03 := time.Now().In(plus03Loc).Format("2006-01-02T15:04:05-07:00")
+	freshMinus05 := time.Now().In(minus05Loc).Format("2006-01-02T15:04:05.000-07:00")
+	staleMinus05 := time.Now().Add(-10 * time.Minute).In(minus05Loc).Format("2006-01-02T15:04:05-07:00")
+	tzLines := []string{
+		fmt.Sprintf("%s\tDEBUG\tTCP request\t{\"addr\": \"198.51.100.77:51000\", \"id\": \"tz_plus03_user\", \"reqAddr\": \"203.0.113.10:22\"}", freshPlus03),
+		fmt.Sprintf("%s\tDEBUG\tTCP request\t{\"addr\": \"198.51.100.88:51001\", \"id\": \"tz_minus05_user\", \"reqAddr\": \"203.0.113.11:3389\"}", freshMinus05),
+		fmt.Sprintf("%s\tDEBUG\tTCP request\t{\"addr\": \"198.51.100.99:51002\", \"id\": \"tz_stale_user\", \"reqAddr\": \"203.0.113.12:5432\"}", staleMinus05),
+	}
+	if got := FindEmailInHysteriaLog(tzLines, "203.0.113.10", 22, 45); got != "tz_plus03_user" {
+		t.Errorf("expected tz_plus03_user for fresh +03:00 log, got %q", got)
+	}
+	if got := FindEmailInHysteriaLog(tzLines, "203.0.113.11", 3389, 45); got != "tz_minus05_user" {
+		t.Errorf("expected tz_minus05_user for fresh -05:00 log, got %q", got)
+	}
+	if got := FindEmailInHysteriaLog(tzLines, "203.0.113.12", 5432, 45); got != "" {
+		t.Errorf("expected stale -05:00 log older than 45s to be rejected, got %q", got)
+	}
 }
 
 func TestCascadedTwoPanelRoutingAndAttribution(t *testing.T) {

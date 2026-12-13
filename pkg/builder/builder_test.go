@@ -490,3 +490,144 @@ func TestBuildFailoverClientConfig_RealBinaryVerification(t *testing.T) {
 		t.Fatalf("Config contains deprecated 'address_resolver' field:\n%s", res.ConfigJSON)
 	}
 }
+
+func TestBuilder_RegressionFixes(t *testing.T) {
+	// 1. WireGuard core build
+	wgRes, err := BuildClientConfig(&ast.ConfigSpec{
+		TargetCore: ast.CoreWireGuard,
+		ServerNode: &ast.ServerProfile{
+			Protocol:      ast.ProtoWireGuard,
+			Address:       "198.51.100.10",
+			Port:          51820,
+			PrivateKey:    "cPrivKey0000000000000000000000000000000000=",
+			PeerPublicKey: "pPubKey00000000000000000000000000000000000=",
+			LocalAddress:  []string{"10.0.0.2/32"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("BuildClientConfig(CoreWireGuard) failed: %v", err)
+	}
+	if !strings.Contains(wgRes.ConfigJSON, "[Interface]") || !strings.Contains(wgRes.ConfigJSON, "[Peer]") {
+		t.Errorf("unexpected WireGuard INI output:\n%s", wgRes.ConfigJSON)
+	}
+
+	// 2. Does not mutate caller's spec.Routing.Rules
+	origRule := ast.RoutingRule{Action: ast.ActionProxy, OutboundTag: "proxy", Domains: []string{"example.com"}}
+	spec := &ast.ConfigSpec{
+		TargetCore: ast.CoreXray,
+		ServerNode: &ast.ServerProfile{
+			Protocol: ast.ProtoVLESS,
+			Address:  "vpn.example.com",
+			Port:     443,
+			UUID:     "11111111-1111-1111-1111-111111111111",
+		},
+		Routing: &ast.RoutingSpec{
+			Rules: []ast.RoutingRule{origRule},
+		},
+	}
+	if _, err := BuildClientConfig(spec); err != nil {
+		t.Fatalf("BuildClientConfig(CoreXray) failed: %v", err)
+	}
+	if len(spec.Routing.Rules) != 1 || spec.Routing.Rules[0].OutboundTag != "proxy" {
+		t.Errorf("BuildClientConfig mutated caller's spec.Routing.Rules: %+v", spec.Routing.Rules)
+	}
+
+	// 3. Multi-node Xray failover
+	profiles := []*ast.ServerProfile{
+		{
+			Protocol: ast.ProtoVLESS,
+			Name:     "Node1",
+			Address:  "198.51.100.1",
+			Port:     443,
+			UUID:     "11111111-1111-1111-1111-111111111111",
+		},
+		{
+			Protocol: ast.ProtoTrojan,
+			Name:     "Node2",
+			Address:  "198.51.100.2",
+			Port:     443,
+			Password: "pass",
+		},
+	}
+	xrayFailover, err := BuildFailoverClientConfig(profiles, ast.CoreXray, 10818, 10819, "https://www.gstatic.com/generate_204")
+	if err != nil {
+		t.Fatalf("BuildFailoverClientConfig(CoreXray) failed: %v", err)
+	}
+	if !strings.Contains(xrayFailover.ConfigJSON, `"balancers"`) ||
+		!strings.Contains(xrayFailover.ConfigJSON, `"observatory"`) ||
+		!strings.Contains(xrayFailover.ConfigJSON, `"failover-backup-1"`) {
+		t.Errorf("expected balancers, observatory, and failover-backup-1 in Xray failover config:\n%s", xrayFailover.ConfigJSON)
+	}
+
+	// 4. CoreWireGuard + ChainNodes auto-switches to Sing-box (and rejects in StrictMode)
+	wgChain := []*ast.ServerProfile{
+		{
+			Name:          "WGEntry",
+			Protocol:      ast.ProtoWireGuard,
+			Address:       "198.51.100.10",
+			Port:          51820,
+			PrivateKey:    "cPrivKey0000000000000000000000000000000000=",
+			PeerPublicKey: "pPubKey00000000000000000000000000000000000=",
+			LocalAddress:  []string{"10.0.0.2/32"},
+		},
+		{
+			Name:     "TrojanExit",
+			Protocol: ast.ProtoTrojan,
+			Address:  "203.0.113.2",
+			Port:     443,
+			Password: "pw",
+			Security: ast.SecurityTLS,
+			SNI:      "exit.example.com",
+		},
+	}
+	wgChainRes, err := BuildClientConfig(&ast.ConfigSpec{
+		TargetCore:    ast.CoreWireGuard,
+		ClientInbound: &ast.ClientInboundSpec{Mode: ast.InboundModeSystemProxy, SocksPort: 10808},
+		ChainNodes:    wgChain,
+	})
+	if err != nil {
+		t.Fatalf("CoreWireGuard with ChainNodes auto-switch failed: %v", err)
+	}
+	if wgChainRes.TargetCore != ast.CoreSingBox || !strings.Contains(wgChainRes.ConfigJSON, `"detour": "chain-1-WGEntry"`) {
+		t.Fatalf("expected auto-switch to SingBox multihop config, got core=%s cfg:\n%s", wgChainRes.TargetCore, wgChainRes.ConfigJSON)
+	}
+	if _, err := BuildClientConfig(&ast.ConfigSpec{
+		TargetCore: ast.CoreWireGuard,
+		StrictMode: true,
+		ChainNodes: wgChain,
+	}); err == nil {
+		t.Fatalf("expected StrictMode error for CoreWireGuard with ChainNodes")
+	}
+
+	// 5. CoreXray rejects non-hex PinnedPeerCertSha256 in StrictMode and warns otherwise
+	b64PinNode := &ast.ServerProfile{
+		Name:                 "PinBad",
+		Protocol:             ast.ProtoVLESS,
+		Address:              "198.51.100.1",
+		Port:                 443,
+		UUID:                 "11111111-1111-4111-8111-111111111111",
+		Security:             ast.SecurityTLS,
+		SNI:                  "vpn.example.com",
+		PinnedPeerCertSha256: "aWHqo0KXLOhIc+hMrZtmjs7hTYhd5aayRfvOSzapYsM=",
+	}
+	if _, err := BuildClientConfig(&ast.ConfigSpec{
+		TargetCore: ast.CoreXray, StrictMode: true, ServerNode: b64PinNode,
+	}); err == nil {
+		t.Fatalf("expected StrictMode error when base64 cert pin is passed to CoreXray")
+	}
+	pinWarnRes, err := BuildClientConfig(&ast.ConfigSpec{
+		TargetCore: ast.CoreXray, ServerNode: b64PinNode,
+	})
+	if err != nil {
+		t.Fatalf("non-strict Xray build should warn rather than fail: %v", err)
+	}
+	foundPinWarn := false
+	for _, w := range pinWarnRes.Warnings {
+		if w.Action == "XRAY_PIN_SHA256_NOT_HEX" {
+			foundPinWarn = true
+		}
+	}
+	if !foundPinWarn {
+		t.Fatalf("expected XRAY_PIN_SHA256_NOT_HEX warning, got %+v", pinWarnRes.Warnings)
+	}
+}

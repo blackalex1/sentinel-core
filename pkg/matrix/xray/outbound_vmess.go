@@ -3,7 +3,9 @@ package xray
 import (
 	"github.com/blackalex1/sentinel-core/pkg/ast"
 	"github.com/blackalex1/sentinel-core/pkg/i18n"
-	"github.com/blackalex1/sentinel-core/pkg/matrix/fields"
+	"github.com/blackalex1/sentinel-core/pkg/matrix/fields/common"
+	sbfields "github.com/blackalex1/sentinel-core/pkg/matrix/fields/singbox"
+	xrfields "github.com/blackalex1/sentinel-core/pkg/matrix/fields/xray"
 	"github.com/blackalex1/sentinel-core/pkg/matrix/types"
 )
 
@@ -11,7 +13,7 @@ import (
 func GetOutboundVMessCapability(lang string) types.ProtocolCapability {
 	loc := i18n.Locale(lang)
 	engineTransports := map[string][]string{
-		"xray-core": {"ws", "tcp", "grpc", "httpupgrade"},
+		"xray-core": {"ws", "tcp", "grpc", "httpupgrade", "xhttp", "mkcp"},
 		"sing-box":  {"ws", "tcp", "grpc", "httpupgrade", "h2"},
 	}
 	engineSecurity := map[string][]string{
@@ -26,15 +28,15 @@ func GetOutboundVMessCapability(lang string) types.ProtocolCapability {
 		DefaultTransport:    "ws",
 		DefaultSecurity:     "tls",
 		SupportedEngines:    []string{"xray-core", "sing-box"},
-		SupportedTransports: []string{"tcp", "ws", "grpc", "httpupgrade", "h2"},
+		SupportedTransports: []string{"tcp", "ws", "grpc", "httpupgrade", "xhttp", "h2", "mkcp"},
 		SupportedSecurity:   []string{"tls", "none"},
 		EngineTransports:    engineTransports,
 		EngineSecurity:      engineSecurity,
 		EngineFingerprints: map[string][]string{
-			"xray-core": fields.OutboundFingerprintValues(),
-			"sing-box":  fields.OutboundFingerprintValues(),
+			"xray-core": common.OutboundFingerprintValues(),
+			"sing-box":  common.OutboundFingerprintValues(),
 		},
-		Tabs: []string{"basic", "transport", "security", "fallbacks"},
+		Tabs: []string{"basic", "transport", "security", "fallbacks", "xray_advanced", "singbox_advanced"},
 		TabDefinitions: []types.TabDefinition{
 			{
 				ID:    "basic",
@@ -90,7 +92,56 @@ func GetOutboundVMessCapability(lang string) types.ProtocolCapability {
 								Type:        "number",
 								Label:       i18n.T(loc, "UI_FIELD_ALTER_ID"),
 								Default:     0,
-								GridColumn:  "col-4",
+								GridColumn:  "col-2",
+							},
+							{
+								ID:               "ob-vmess-security",
+								TargetField:      "vmessSecurity",
+								Type:             "select",
+								Label:            "VMess Cipher",
+								Default:          "auto",
+								SupportedEngines: []string{"xray-core", "sing-box"},
+								Options: []types.SelectOption{
+									{Value: "auto", Label: "auto"},
+									{Value: "aes-128-gcm", Label: "aes-128-gcm"},
+									{Value: "chacha20-ietf-poly1305", Label: "chacha20-ietf-poly1305", SupportedEngines: []string{"xray-core"}},
+									{Value: "chacha20-poly1305", Label: "chacha20-poly1305", SupportedEngines: []string{"sing-box"}},
+									{Value: "none", Label: "none"},
+									{Value: "zero", Label: "zero"},
+								},
+								GridColumn: "col-4",
+							},
+							{
+								ID:               "ob-vmess-packet-enc",
+								TargetField:      "packetEncoding",
+								Type:             "select",
+								Label:            i18n.T(loc, "UI_FIELD_SB_PACKET_ENCODING"),
+								Default:          "",
+								SupportedEngines: []string{"sing-box"},
+								GridColumn:       "col-4",
+								Options: []types.SelectOption{
+									{Value: "", Label: "Default", SupportedEngines: []string{"sing-box"}},
+									{Value: "packetaddr", Label: "packetaddr", SupportedEngines: []string{"sing-box"}},
+									{Value: "xudp", Label: "xudp", SupportedEngines: []string{"sing-box"}},
+								},
+							},
+							{
+								ID:               "ob-vmess-global-padding",
+								TargetField:      "globalPadding",
+								Type:             "checkbox",
+								Label:            i18n.T(loc, "UI_FIELD_VMESS_GLOBAL_PADDING"),
+								Default:          false,
+								SupportedEngines: []string{"sing-box"},
+								GridColumn:       "col-4",
+							},
+							{
+								ID:               "ob-vmess-auth-len",
+								TargetField:      "authenticatedLength",
+								Type:             "checkbox",
+								Label:            i18n.T(loc, "UI_FIELD_VMESS_AUTH_LEN"),
+								Default:          false,
+								SupportedEngines: []string{"sing-box"},
+								GridColumn:       "col-4",
 							},
 						},
 					},
@@ -103,14 +154,14 @@ func GetOutboundVMessCapability(lang string) types.ProtocolCapability {
 				Groups: []types.FieldGroup{
 					{
 						ID: "transport_group",
-						Fields: []types.FormField{
+						Fields: append([]types.FormField{
 							{
 								ID:          "ob-network",
 								TargetField: "network",
 								Type:        "select",
 								Label:       i18n.T(loc, "UI_FIELD_NETWORK"),
 								Default:     "ws",
-								Options:     fields.OutboundNetworkOptionsFor([]string{"ws", "tcp", "grpc", "httpupgrade", "h2"}, engineTransports),
+								Options:     common.OutboundNetworkOptionsFor([]string{"ws", "tcp", "grpc", "httpupgrade", "xhttp", "h2", "mkcp"}, engineTransports),
 								GridColumn:  "col-12",
 							},
 							{
@@ -119,9 +170,20 @@ func GetOutboundVMessCapability(lang string) types.ProtocolCapability {
 								Type:             "select",
 								Label:            i18n.T(loc, "UI_FIELD_HEADER_TYPE"),
 								Default:          "",
-								Options:          fields.OutboundTCPHeaderTypeOptions(lang),
+								Options:          common.OutboundTCPHeaderTypeOptions(lang),
 								SupportedEngines: []string{"xray-core"},
 								ShowIf:           map[string]interface{}{"network": "tcp"},
+								GridColumn:       "col-12",
+							},
+							{
+								ID:               "ob-xhttp-mode",
+								TargetField:      "xhttpMode",
+								Type:             "select",
+								Label:            i18n.T(loc, "UI_FIELD_XHTTP_MODE"),
+								Default:          "auto",
+								Options:          common.OutboundXHTTPModeOptions(),
+								SupportedEngines: []string{"xray-core"},
+								ShowIf:           map[string]interface{}{"network": "xhttp"},
 								GridColumn:       "col-12",
 							},
 							{
@@ -130,7 +192,7 @@ func GetOutboundVMessCapability(lang string) types.ProtocolCapability {
 								Type:        "text",
 								Label:       i18n.T(loc, "UI_FIELD_PATH"),
 								Placeholder: "/vmess-ws",
-								ShowIf:      map[string]interface{}{"network": []string{"ws", "httpupgrade", "h2"}},
+								ShowIf:      map[string]interface{}{"network": []string{"ws", "httpupgrade", "xhttp", "h2"}},
 								GridColumn:  "col-6",
 							},
 							{
@@ -139,7 +201,7 @@ func GetOutboundVMessCapability(lang string) types.ProtocolCapability {
 								Type:        "text",
 								Label:       i18n.T(loc, "UI_FIELD_WS_HOST"),
 								Placeholder: "domain.com",
-								ShowIf:      map[string]interface{}{"network": []string{"ws", "httpupgrade", "h2"}},
+								ShowIf:      map[string]interface{}{"network": []string{"ws", "httpupgrade", "xhttp", "h2"}},
 								GridColumn:  "col-6",
 							},
 							{
@@ -161,7 +223,7 @@ func GetOutboundVMessCapability(lang string) types.ProtocolCapability {
 								ShowIf:           map[string]interface{}{"network": "grpc"},
 								GridColumn:       "col-4",
 							},
-						},
+						}, append(xrfields.BuildOutboundTransportExtraFields(lang, true), sbfields.BuildOutboundTransportExtraFields(lang)...)...),
 					},
 				},
 			},
@@ -172,14 +234,14 @@ func GetOutboundVMessCapability(lang string) types.ProtocolCapability {
 				Groups: []types.FieldGroup{
 					{
 						ID: "security_group",
-						Fields: []types.FormField{
+						Fields: append([]types.FormField{
 							{
 								ID:          "ob-security",
 								TargetField: "security",
 								Type:        "select",
 								Label:       i18n.T(loc, "UI_FIELD_SECURITY"),
 								Default:     "tls",
-								Options:     fields.OutboundSecurityOptions([]string{"tls", "none"}, engineSecurity, lang),
+								Options:     common.OutboundSecurityOptions([]string{"tls", "none"}, engineSecurity, lang),
 								GridColumn:  "col-12",
 							},
 							{
@@ -197,7 +259,7 @@ func GetOutboundVMessCapability(lang string) types.ProtocolCapability {
 								Type:        "select",
 								Label:       i18n.T(loc, "UI_FIELD_FINGERPRINT"),
 								Default:     "chrome",
-								Options:     fields.OutboundFingerprintOptions(),
+								Options:     common.OutboundFingerprintOptions(),
 								ShowIf:      map[string]interface{}{"security": "tls"},
 								GridColumn:  "col-6",
 							},
@@ -207,25 +269,20 @@ func GetOutboundVMessCapability(lang string) types.ProtocolCapability {
 								Type:        "text",
 								Label:       i18n.T(loc, "UI_FIELD_ALPN"),
 								Default:     "",
-								Options:     fields.OutboundALPNOptions(lang),
+								Options:     common.OutboundALPNOptions(lang),
 								Placeholder: "h2,http/1.1",
 								ShowIf:      map[string]interface{}{"security": "tls"},
 								GridColumn:  "col-6",
 							},
-							{
-								ID:          "ob-insecure",
-								TargetField: "allowInsecure",
-								Type:        "checkbox",
-								Label:       i18n.T(loc, "UI_FIELD_ALLOW_INSECURE"),
-								Default:     false,
-								ShowIf:      map[string]interface{}{"security": "tls"},
-								GridColumn:  "col-6",
-							},
-						},
+							common.BuildOutboundPinSHA256Field(lang, []string{"xray-core"}, map[string]interface{}{"security": "tls"}),
+							common.BuildOutboundAllowInsecureField(lang, []string{"sing-box"}, map[string]interface{}{"security": "tls"}, "col-6"),
+						}, append(xrfields.BuildOutboundSecurityExtraFields(lang, false), sbfields.BuildOutboundTLSExtraFields(lang)...)...),
 					},
 				},
 			},
-			fields.BuildOutboundFallbackTab(lang),
+			common.BuildOutboundFallbackTab(lang),
+			xrfields.BuildOutboundAdvancedTab(lang),
+			sbfields.BuildOutboundAdvancedTab(lang, true),
 		},
 	}
 }

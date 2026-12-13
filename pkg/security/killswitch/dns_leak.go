@@ -70,10 +70,5 @@ func (g *DNSLeakGuard) AllowDNSQuery(dstIP net.IP, dstPort int, vpnActive bool) 
 		}
 	}
 
-	// If VPN is active and dstPort is encrypted DNS (853 for DoT, 443 for DoH), permit
-	if vpnActive && (dstPort == 853 || dstPort == 443) {
-		return true
-	}
-
 	return false
 }

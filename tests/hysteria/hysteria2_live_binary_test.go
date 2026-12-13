@@ -9,7 +9,8 @@ import (
 	"time"
 
 	"github.com/blackalex1/sentinel-core/pkg/ast"
-	"github.com/blackalex1/sentinel-core/pkg/compiler/hysteria"
+	hyclient "github.com/blackalex1/sentinel-core/pkg/compiler/hysteria/client"
+	hyserver "github.com/blackalex1/sentinel-core/pkg/compiler/hysteria/server"
 	"github.com/blackalex1/sentinel-core/pkg/parser"
 )
 
@@ -38,7 +39,7 @@ func TestHysteria2_Client_LiveHysteriaBinaryValidation(t *testing.T) {
 		ServerNode: profile,
 	}
 
-	comp := hysteria.NewCompiler()
+	comp := hyclient.NewCompiler()
 	cfgJSON, _, err := comp.Compile(spec)
 	if err != nil {
 		t.Fatalf("failed to compile Hysteria 2 client config: %v", err)
@@ -91,7 +92,7 @@ func TestHysteria2_Server_LiveHysteriaBinaryValidation(t *testing.T) {
 		ObfsPassword:  "SalamanderSecret123",
 	}
 
-	sc := hysteria.NewServerCompiler()
+	sc := hyserver.NewCompiler()
 	serverJSON, err := sc.CompileServer(inbound, 0, "debug")
 	if err != nil {
 		t.Fatalf("failed to compile Hysteria 2 server config: %v", err)

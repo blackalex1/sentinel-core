@@ -207,3 +207,41 @@ func TestSingbox_ClashAPI_Controller(t *testing.T) {
 	runSingboxSyntaxCheck(t, "Clash API Controller in Sing-box", res.ConfigJSON)
 	t.Logf("✅ Sing-box Clash API & Experimental Controller verified")
 }
+
+func TestSingbox_Live_FakeIP_And_ProcessNames(t *testing.T) {
+	node := &ast.ServerProfile{
+		Protocol:  ast.ProtoVLESS,
+		Address:   "198.51.100.1",
+		Port:      443,
+		UUID:      "b9f3857a-ce20-4e1e-b5e0-6f3d141fa2b2",
+		Transport: "tcp",
+		Security:  "reality",
+		PublicKey: "kPubMockKeyForUnitTestsOnly0000000000000003",
+		SNI:       "www.cloudflare.com",
+		Flow:      "xtls-rprx-vision",
+		Name:      "VLESS-FakeIP-Node",
+	}
+
+	spec := buildClientTestSpec(node)
+	spec.CoreVersion = "1.14.0"
+	spec.DNS = &ast.DNSSpec{
+		RemoteServer: "https://1.1.1.1/dns-query",
+		DirectServer: "8.8.8.8",
+		Strategy:     "prefer_ipv4",
+		FakeIP:       true,
+		FakeIPRange:  "198.18.0.0/15,fc00::/18",
+	}
+	spec.Routing = &ast.RoutingSpec{
+		Rules: []ast.RoutingRule{
+			{Action: ast.ActionDirect, Domains: []string{"domain:ru"}},
+			{Action: ast.ActionProxy, ProcessNames: []string{"chrome.exe"}},
+		},
+	}
+
+	res, err := builder.BuildClientConfig(spec)
+	if err != nil {
+		t.Fatalf("BuildClientConfig(FakeIP) failed: %v", err)
+	}
+
+	runSingboxSyntaxCheck(t, "Sing-box FakeIP + SystemProxy ProcessNames", res.ConfigJSON)
+}

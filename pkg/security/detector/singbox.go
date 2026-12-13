@@ -21,6 +21,7 @@ var (
 	// singboxFromClientRegex extracts (connID, clientIP) from "inbound connection from IP:PORT" lines.
 	// sing-box emits this before the "[user] inbound connection to DST:PORT" line for the same connID.
 	singboxFromClientRegex = regexp.MustCompile(`\[(\d+)\s+[\d.]+(?:ms|µs|us|s|ns|m)\]\s+\S+:\s+inbound connection from\s+(\[[a-fA-F0-9:]+\]|[^:\s]+):\d+`)
+	singboxFromOrByRegex   = regexp.MustCompile(`(?:from|by)\s+(\[[a-fA-F0-9:]+\]|[^:\s]+)`)
 )
 
 
@@ -41,8 +42,15 @@ func (p *SingboxParser) checkAndPruneCache() {
 			p.connProcCache.Delete(key)
 			p.connPathCache.Delete(key)
 			p.connClientIPCache.Delete(key)
+			p.pendingEvents.Delete(key)
 			count++
 			return count < 2500
+		})
+		pendCount := 0
+		p.pendingEvents.Range(func(key, value any) bool {
+			p.pendingEvents.Delete(key)
+			pendCount++
+			return pendCount < 2500
 		})
 	}
 }
@@ -167,6 +175,7 @@ func (p *SingboxParser) ParseLogLine(line string) (*ParsedLogEvent, bool) {
 		}
 
 		if identifiedID == "" && connID != "" && strings.Contains(cleanLine, "inbound connection to") {
+			p.checkAndPruneCache()
 			// Buffer this pending event until 'found process path' arrives for this connID
 			p.pendingEvents.Store(connID, &ParsedLogEvent{
 				CoreName:    "sing-box",
@@ -183,7 +192,7 @@ func (p *SingboxParser) ParseLogLine(line string) (*ParsedLogEvent, bool) {
 		if identifiedID == "" {
 			if clientIP != "" {
 				identifiedID = clientIP
-			} else if fromMatch := regexp.MustCompile(`(?:from|by)\s+(\[[a-fA-F0-9:]+\]|[^:\s]+)`).FindStringSubmatch(cleanLine); len(fromMatch) >= 2 {
+			} else if fromMatch := singboxFromOrByRegex.FindStringSubmatch(cleanLine); len(fromMatch) >= 2 {
 				identifiedID = strings.Trim(fromMatch[1], "[]")
 			}
 		}

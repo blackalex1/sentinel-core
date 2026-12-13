@@ -412,3 +412,40 @@ func TestIPv6_LogDetection_AllCores(t *testing.T) {
 		t.Errorf("expected profile for alice_hy_v6 with score 35, got exists=%v profile=%+v", exists, pHy)
 	}
 }
+
+func TestDetector_RegressionFixes(t *testing.T) {
+	cfg := DefaultRiskScorerConfig()
+	tracker := NewClientRiskTracker(cfg, nil)
+	tracker.Stop()
+	tracker.Stop() // repeated Stop must not panic
+
+	tracker.RecordIncident("snapshot@user.com", "PORT_PROBE", "22", "probe", 25)
+
+	prof, exists := tracker.GetProfile("snapshot@user.com")
+	if !exists {
+		t.Fatalf("expected profile to exist")
+	}
+	if prof.LastViolation.IsZero() {
+		t.Errorf("expected LastViolation to be populated")
+	}
+	// Mutate returned snapshot; internal state must not be affected
+	prof.RiskScore = 9999
+	prof2, _ := tracker.GetProfile("snapshot@user.com")
+	if prof2.RiskScore != 25 {
+		t.Errorf("GetProfile leaked mutable internal pointer: got RiskScore=%d, want 25", prof2.RiskScore)
+	}
+
+	// Token boundary helpers must avoid substring false positives
+	if containsPortToken("tcp:10.0.0.1:2222 accepted", ":22") {
+		t.Errorf("port token ':22' falsely matched ':2222'")
+	}
+	if !containsPortToken("tcp:10.0.0.1:22 accepted", ":22") {
+		t.Errorf("port token ':22' failed to match ':22'")
+	}
+	if containsIPToken("from 10.0.0.10 to", "10.0.0.1") {
+		t.Errorf("IP token '10.0.0.1' falsely matched '10.0.0.10'")
+	}
+	if !containsIPToken("from 10.0.0.1:54321 to", "10.0.0.1") {
+		t.Errorf("IP token '10.0.0.1' failed to match '10.0.0.1:54321'")
+	}
+}

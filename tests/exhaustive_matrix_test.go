@@ -19,9 +19,9 @@ import (
 
 	"github.com/blackalex1/sentinel-core/pkg/ast"
 	"github.com/blackalex1/sentinel-core/pkg/builder"
-	"github.com/blackalex1/sentinel-core/pkg/compiler/singbox"
+	sboutbounds "github.com/blackalex1/sentinel-core/pkg/compiler/singbox/outbounds"
 	"github.com/blackalex1/sentinel-core/pkg/compiler/wireguard"
-	"github.com/blackalex1/sentinel-core/pkg/compiler/xray"
+	xroutbounds "github.com/blackalex1/sentinel-core/pkg/compiler/xray/outbounds"
 	"github.com/blackalex1/sentinel-core/pkg/crypto"
 	"github.com/blackalex1/sentinel-core/pkg/routing"
 )
@@ -135,7 +135,7 @@ func TestExhaustive_Shadowsocks_Ciphers_And_Networks(t *testing.T) {
 						"network": net,
 					},
 				}
-				sbOut, err := singbox.BuildSingBoxOutbound(sbNode)
+				sbOut, err := sboutbounds.Build(sbNode)
 				if err != nil {
 					t.Fatalf("singbox build ss outbound failed: %v", err)
 				}
@@ -183,7 +183,7 @@ func TestExhaustive_Shadowsocks_Ciphers_And_Networks(t *testing.T) {
 						"network": net,
 					},
 				}
-				xrayOut, err := xray.BuildXrayOutbound(xrayNode)
+				xrayOut, err := xroutbounds.Build(xrayNode)
 				if err != nil {
 					t.Fatalf("xray build ss outbound failed: %v", err)
 				}
@@ -272,7 +272,7 @@ func TestExhaustive_VLESS_Permutations(t *testing.T) {
 						Fingerprint: fp,
 					}
 
-					sbOut, err := singbox.BuildSingBoxOutbound(sbNode)
+					sbOut, err := sboutbounds.Build(sbNode)
 					if err != nil {
 						t.Fatalf("singbox build vless reality outbound failed: %v", err)
 					}
@@ -335,7 +335,7 @@ func TestExhaustive_VLESS_Permutations(t *testing.T) {
 					Fingerprint: fp,
 				}
 
-				sbOut, err := singbox.BuildSingBoxOutbound(sbNode)
+				sbOut, err := sboutbounds.Build(sbNode)
 				if err != nil {
 					t.Fatalf("singbox build vless tls outbound failed: %v", err)
 				}
@@ -409,7 +409,7 @@ func TestExhaustive_VLESS_Permutations(t *testing.T) {
 					SNI:         "vless-tls.example.com",
 					Fingerprint: fp,
 				}
-				xrayOut, err := xray.BuildXrayOutbound(xrayNode)
+				xrayOut, err := xroutbounds.Build(xrayNode)
 				if err != nil {
 					t.Fatalf("xray build vless tls outbound failed: %v", err)
 				}
@@ -465,7 +465,7 @@ func TestExhaustive_VMess_Permutations(t *testing.T) {
 					Fingerprint: "chrome",
 				}
 
-				sbOut, err := singbox.BuildSingBoxOutbound(sbNode)
+				sbOut, err := sboutbounds.Build(sbNode)
 				if err != nil {
 					t.Fatalf("singbox build vmess outbound failed: %v", err)
 				}
@@ -542,7 +542,7 @@ func TestExhaustive_Hysteria2_Permutations(t *testing.T) {
 						},
 					}
 
-					sbOut, err := singbox.BuildSingBoxOutbound(sbNode)
+					sbOut, err := sboutbounds.Build(sbNode)
 					if err != nil {
 						t.Fatalf("singbox build hy2 outbound failed: %v", err)
 					}
@@ -598,7 +598,7 @@ func TestExhaustive_TUIC_Permutations(t *testing.T) {
 						SNI:               "tuic.example.com",
 					}
 
-					sbOut, err := singbox.BuildSingBoxOutbound(sbNode)
+					sbOut, err := sboutbounds.Build(sbNode)
 					if err != nil {
 						t.Fatalf("singbox build tuic outbound failed: %v", err)
 					}
@@ -649,7 +649,7 @@ func TestExhaustive_ShadowTLS_Permutations(t *testing.T) {
 					Fingerprint:       fp,
 				}
 
-				sbOut, err := singbox.BuildSingBoxOutbound(sbNode)
+				sbOut, err := sboutbounds.Build(sbNode)
 				if err != nil {
 					t.Fatalf("singbox build shadowtls outbound failed: %v", err)
 				}
@@ -702,7 +702,7 @@ func TestExhaustive_Trojan_Permutations(t *testing.T) {
 					Fingerprint: fp,
 				}
 
-				sbOut, err := singbox.BuildSingBoxOutbound(sbNode)
+				sbOut, err := sboutbounds.Build(sbNode)
 				if err != nil {
 					t.Fatalf("singbox build trojan outbound failed: %v", err)
 				}
@@ -763,7 +763,7 @@ func TestExhaustive_WireGuard_Permutations(t *testing.T) {
 					}
 
 					// Test Xray compilation
-					xrayOut, err := xray.BuildXrayOutbound(node)
+					xrayOut, err := xroutbounds.Build(node)
 					if err != nil {
 						t.Fatalf("xray build wireguard outbound failed: %v", err)
 					}

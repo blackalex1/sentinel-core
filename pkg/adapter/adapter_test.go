@@ -337,3 +337,39 @@ func TestIngestFromJSON(t *testing.T) {
 		t.Fatalf("expected error on invalid JSON")
 	}
 }
+
+func TestIngestDBNode_HostAndTransportFields(t *testing.T) {
+	raw := &RawDBNode{
+		ID:        "node-ws-xhttp",
+		Name:      "WS+XHTTP",
+		Protocol:  "vless",
+		Address:   "203.0.113.10",
+		Port:      443,
+		Transport: "xhttp",
+		Security:  "tls",
+		Parameters: map[string]interface{}{
+			"uuid":                   "a6c8e874-a4ee-4c38-89c0-6d427d1421bf",
+			"host":                   "cdn.example.com",
+			"sni":                    "tls.example.com",
+			"header_type":            "http",
+			"xhttp_mode":             "packet-up",
+			"multi_mode":             true,
+			"encryption":             "mlkem768x25519plus.native.0rtt.key",
+			"pinned_peer_cert_sha256": "deadbeef1234",
+			"reserved":               []interface{}{1, 2, 3},
+		},
+	}
+	p, err := IngestDBNode(raw, nil)
+	if err != nil {
+		t.Fatalf("IngestDBNode failed: %v", err)
+	}
+	if p.Host != "cdn.example.com" || p.SNI != "tls.example.com" {
+		t.Errorf("expected Host=cdn.example.com and SNI=tls.example.com, got Host=%q SNI=%q", p.Host, p.SNI)
+	}
+	if p.HeaderType != "http" || p.XHTTPMode != "packet-up" || !p.MultiMode {
+		t.Errorf("expected transport fields preserved: %+v", p)
+	}
+	if p.Encryption == "" || p.PinnedPeerCertSha256 != "deadbeef1234" || len(p.ReservedBytes) != 3 {
+		t.Errorf("expected encryption/pin/reserved preserved: %+v", p)
+	}
+}

@@ -69,11 +69,13 @@ func SanitizeIP(raw string) string {
 	}
 	s = strings.TrimPrefix(s, "ip:")
 
-	// Strip port if IP:port
+	// Strip port if IP:port or brackets if bare [IPv6]
 	if strings.Contains(s, ":") && !strings.Contains(s, "/") {
 		host, _, err := net.SplitHostPort(s)
 		if err == nil && host != "" {
 			s = host
+		} else {
+			s = strings.Trim(s, "[]")
 		}
 	}
 

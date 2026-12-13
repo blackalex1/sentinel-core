@@ -17,10 +17,11 @@ import (
 
 	"github.com/blackalex1/sentinel-core/pkg/ast"
 	"github.com/blackalex1/sentinel-core/pkg/builder"
-	"github.com/blackalex1/sentinel-core/pkg/compiler/hysteria"
-	"github.com/blackalex1/sentinel-core/pkg/compiler/singbox"
+	hyclient "github.com/blackalex1/sentinel-core/pkg/compiler/hysteria/client"
+	hyserver "github.com/blackalex1/sentinel-core/pkg/compiler/hysteria/server"
+	sboutbounds "github.com/blackalex1/sentinel-core/pkg/compiler/singbox/outbounds"
 	"github.com/blackalex1/sentinel-core/pkg/compiler/wireguard"
-	"github.com/blackalex1/sentinel-core/pkg/compiler/xray"
+	xroutbounds "github.com/blackalex1/sentinel-core/pkg/compiler/xray/outbounds"
 	"github.com/blackalex1/sentinel-core/pkg/crypto"
 	"github.com/blackalex1/sentinel-core/pkg/routing"
 )
@@ -366,7 +367,7 @@ func TestGlobal_SingBox_AllInbounds_And_AllOutbounds_Compilation(t *testing.T) {
 
 	var compiledOutbounds []map[string]interface{}
 	for _, p := range outboundProfiles {
-		obMap, err := singbox.BuildSingBoxOutbound(p)
+		obMap, err := sboutbounds.Build(p)
 		if err != nil {
 			t.Fatalf("failed to build singbox outbound for %s: %v", p.Protocol, err)
 		}
@@ -398,7 +399,7 @@ func TestGlobal_SingBox_AllInbounds_And_AllOutbounds_Compilation(t *testing.T) {
 			},
 		},
 	}
-	compiledRawHy2 := singbox.CompileRawOutboundToSingbox(rawHy2)
+	compiledRawHy2 := sboutbounds.CompileRaw(rawHy2)
 	compiledOutbounds = append(compiledOutbounds, compiledRawHy2)
 
 	// 4. Build Complete Routing Table
@@ -601,7 +602,7 @@ func TestGlobal_Xray_AllInbounds_And_AllOutbounds_Compilation(t *testing.T) {
 
 	var compiledOutbounds []map[string]interface{}
 	for _, p := range outboundProfiles {
-		obMap, err := xray.BuildXrayOutbound(p)
+		obMap, err := xroutbounds.Build(p)
 		if err != nil {
 			t.Fatalf("failed to build xray outbound for %s: %v", p.Protocol, err)
 		}
@@ -699,7 +700,7 @@ func TestGlobal_Hysteria2_Standalone_Compilation(t *testing.T) {
 		KeyPath:        keyFile.Name(),
 	}
 
-	sc := hysteria.NewServerCompiler()
+	sc := hyserver.NewCompiler()
 	srvJSON, err := sc.CompileServer(inboundSpec, 10808, "debug")
 	if err != nil {
 		t.Fatalf("failed to compile Hysteria 2 server config: %v", err)
@@ -745,7 +746,7 @@ func TestGlobal_Hysteria2_Standalone_Compilation(t *testing.T) {
 		},
 	}
 
-	cc := hysteria.NewCompiler()
+	cc := hyclient.NewCompiler()
 	clientJSON, _, err := cc.Compile(spec)
 	if err != nil {
 		t.Fatalf("failed to compile Hysteria 2 client config: %v", err)

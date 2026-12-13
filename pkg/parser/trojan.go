@@ -45,24 +45,36 @@ func parseTrojan(raw string) (*ast.ServerProfile, error) {
 		name = u.Fragment
 	}
 
+	pinSHA256 := q.Get("pinSHA256")
+	if pinSHA256 == "" {
+		pinSHA256 = q.Get("pcs")
+	}
+	if pinSHA256 == "" {
+		pinSHA256 = q.Get("pinnedPeerCertSha256")
+	}
+	if pinSHA256 == "" {
+		pinSHA256 = q.Get("pin_sha256")
+	}
+
 	profile := &ast.ServerProfile{
-		Protocol:    ast.ProtoTrojan,
-		Password:    password,
-		Address:     u.Hostname(),
-		Port:        port,
-		Name:        name,
-		Transport:   q.Get("type"),
-		Security:    q.Get("security"),
-		SNI:         q.Get("sni"),
-		Fingerprint: q.Get("fp"),
-		Path:        q.Get("path"),
-		Host:        q.Get("host"),
-		ServiceName: q.Get("serviceName"),
-		HeaderType:  q.Get("headerType"),
-		XHTTPMode:   q.Get("mode"),
-		MultiMode:   strings.EqualFold(q.Get("mode"), "multi"),
-		ALPN:        alpn,
-		Insecure:    q.Get("allowInsecure") == "1" || q.Get("insecure") == "1",
+		Protocol:             ast.ProtoTrojan,
+		Password:             password,
+		Address:              u.Hostname(),
+		Port:                 port,
+		Name:                 name,
+		Transport:            q.Get("type"),
+		Security:             q.Get("security"),
+		SNI:                  q.Get("sni"),
+		Fingerprint:          q.Get("fp"),
+		Path:                 q.Get("path"),
+		Host:                 q.Get("host"),
+		ServiceName:          q.Get("serviceName"),
+		HeaderType:           q.Get("headerType"),
+		XHTTPMode:            q.Get("mode"),
+		MultiMode:            strings.EqualFold(q.Get("mode"), "multi"),
+		ALPN:                 alpn,
+		PinnedPeerCertSha256: pinSHA256,
+		Insecure:             isTruthyQueryParam(q.Get("allowInsecure")) || isTruthyQueryParam(q.Get("insecure")),
 	}
 
 	if profile.Security == "" {
@@ -73,4 +85,54 @@ func parseTrojan(raw string) (*ast.ServerProfile, error) {
 	}
 	profile.Normalize()
 	return profile, nil
+}
+
+func generateTrojan(p *ast.ServerProfile) (string, error) {
+	q := url.Values{}
+	if p.Transport != "" && p.Transport != "tcp" {
+		q.Set("type", p.Transport)
+	}
+	if p.Security != "" {
+		q.Set("security", p.Security)
+	}
+	if p.SNI != "" {
+		q.Set("sni", p.SNI)
+	}
+	if len(p.ALPN) > 0 {
+		q.Set("alpn", strings.Join(p.ALPN, ","))
+	}
+	if p.Fingerprint != "" {
+		q.Set("fp", p.Fingerprint)
+	}
+	if p.Insecure {
+		q.Set("allowInsecure", "1")
+	}
+	if p.PinnedPeerCertSha256 != "" {
+		q.Set("pinSHA256", p.PinnedPeerCertSha256)
+	}
+	if p.Mldsa65Verify != "" {
+		q.Set("pqv", p.Mldsa65Verify)
+	}
+	if p.ECHConfigList != "" {
+		q.Set("ech", p.ECHConfigList)
+	}
+	if p.Path != "" {
+		q.Set("path", p.Path)
+	}
+	if p.Host != "" {
+		q.Set("host", p.Host)
+	}
+	if p.ServiceName != "" {
+		q.Set("serviceName", p.ServiceName)
+	}
+
+	queryStr := q.Encode()
+	uri := fmt.Sprintf("trojan://%s@%s", url.User(p.Password).String(), formatHostPort(p.Address, p.Port))
+	if queryStr != "" {
+		uri += "?" + queryStr
+	}
+	if p.Name != "" {
+		uri += "#" + url.PathEscape(p.Name)
+	}
+	return uri, nil
 }

@@ -53,7 +53,7 @@ func IsPrivateIP(ipStr string) bool {
 
 // IsIgnoredBroadcastOrMulticast checks if an IP is a broadcast, multicast, or invalid destination.
 func IsIgnoredBroadcastOrMulticast(ipStr string) bool {
-	if ipStr == "255.255.255.255" || strings.HasSuffix(ipStr, ".255") {
+	if ipStr == "255.255.255.255" || ipStr == "0.0.0.0" {
 		return true
 	}
 

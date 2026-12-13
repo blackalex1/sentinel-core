@@ -47,11 +47,17 @@ type ClientInboundSpec struct {
 
 // ServerInboundClient represents an authenticated user on the server
 type ServerInboundClient struct {
-	ID       string `json:"id"`
-	UUID     string `json:"uuid,omitempty"`
-	Password string `json:"password,omitempty"`
-	Email    string `json:"email,omitempty"`
-	Flow     string `json:"flow,omitempty"`
+	ID           string   `json:"id"`
+	UUID         string   `json:"uuid,omitempty"`
+	Password     string   `json:"password,omitempty"`
+	Email        string   `json:"email,omitempty"`
+	Flow         string   `json:"flow,omitempty"`
+	AlterID      int      `json:"alterId,omitempty"`
+	Security     string   `json:"security,omitempty"`
+	Level        int      `json:"level,omitempty"`
+	PreSharedKey string   `json:"preSharedKey,omitempty"`
+	AllowedIPs   []string `json:"allowedIPs,omitempty"`
+	KeepAlive    int      `json:"keepAlive,omitempty"`
 }
 
 // ServerInboundSpec defines a server listening port (for sentinel-panel)
@@ -72,22 +78,86 @@ type ServerInboundSpec struct {
 	Multiplex     bool                  `json:"multiplex,omitempty"`
 
 	// Hysteria 2 specific server options
-	PortHop        string `json:"portHop,omitempty"`
-	AdminPort      int    `json:"adminPort,omitempty"`
-	AuthURL        string `json:"authUrl,omitempty"`
-	Insecure       bool   `json:"insecure,omitempty"`
-	ObfsType       string `json:"obfsType,omitempty"`
-	ObfsPassword   string `json:"obfsPassword,omitempty"`
-	BandwidthUp    string `json:"bandwidthUp,omitempty"`
-	BandwidthDown  string `json:"bandwidthDown,omitempty"`
-	MasqType       string `json:"masqType,omitempty"`
-	MasqValue      string `json:"masqValue,omitempty"`
-	MasqStatusCode int    `json:"masqStatusCode,omitempty"`
-	SocksPort      int                      `json:"socksPort,omitempty"`
-	SocksUsername  string                   `json:"socksUsername,omitempty"`
-	SocksPassword  string                   `json:"socksPassword,omitempty"`
-	Fallbacks      []map[string]interface{} `json:"fallbacks,omitempty"`
-	RawSettings    map[string]interface{}   `json:"settings,omitempty"`
-	StreamSettings map[string]interface{}   `json:"streamSettings,omitempty"`
-	Sniffing       map[string]interface{}   `json:"sniffing,omitempty"`
+	PortHop               string                 `json:"portHop,omitempty"`
+	AdminPort             int                    `json:"adminPort,omitempty"`
+	TrafficStatsSecret    string                 `json:"trafficStatsSecret,omitempty"`
+	AuthURL               string                 `json:"authUrl,omitempty"`
+	Insecure              bool                   `json:"insecure,omitempty"`
+	ObfsType              string                 `json:"obfsType,omitempty"`
+	ObfsPassword          string                 `json:"obfsPassword,omitempty"`
+	BandwidthUp           string                 `json:"bandwidthUp,omitempty"`
+	BandwidthDown         string                 `json:"bandwidthDown,omitempty"`
+	IgnoreClientBandwidth bool                   `json:"ignoreClientBandwidth,omitempty"`
+	CertMode              string                 `json:"certMode,omitempty"` // "self", "custom", "acme"
+	SNIGuard              string                 `json:"sniGuard,omitempty"` // "dns-san", "strict", "disable"
+	ClientCA              string                 `json:"clientCA,omitempty"`
+	ECHKeyPath            string                 `json:"echKeyPath,omitempty"`
+	ECHConfigList         string                 `json:"echConfigList,omitempty"`
+	ACME                  *HysteriaACMESpec      `json:"acme,omitempty"`
+	QUIC                  *HysteriaQUICSpec      `json:"quic,omitempty"`
+	DisableUDP            bool                   `json:"disableUDP,omitempty"`
+	UDPIdleTimeout        string                 `json:"udpIdleTimeout,omitempty"`
+	SpeedTest             bool                   `json:"speedTest,omitempty"`
+	MasqType              string                 `json:"masqType,omitempty"`
+	MasqValue             string                 `json:"masqValue,omitempty"`
+	MasqStatusCode        int                    `json:"masqStatusCode,omitempty"`
+	MasqHeaders           map[string]string      `json:"masqHeaders,omitempty"`
+	MasqRewriteHost       bool                   `json:"masqRewriteHost,omitempty"`
+	MasqInsecure          bool                   `json:"masqInsecure,omitempty"`
+	MasqListenHTTP        string                 `json:"masqListenHTTP,omitempty"`
+	MasqListenHTTPS       string                 `json:"masqListenHTTPS,omitempty"`
+	MasqForceHTTPS        bool                   `json:"masqForceHTTPS,omitempty"`
+	HysteriaSniff         *HysteriaSniffSpec     `json:"hysteriaSniff,omitempty"`
+	HysteriaACL           *HysteriaACLSpec       `json:"hysteriaAcl,omitempty"`
+	HysteriaOutbounds     []map[string]interface{} `json:"hysteriaOutbounds,omitempty"`
+	PrometheusListen      string                 `json:"prometheusListen,omitempty"`
+	PrometheusPath        string                 `json:"prometheusPath,omitempty"`
+	SocksPort             int                    `json:"socksPort,omitempty"`
+	SocksUsername         string                 `json:"socksUsername,omitempty"`
+	SocksPassword         string                 `json:"socksPassword,omitempty"`
+	Fallbacks             []map[string]interface{} `json:"fallbacks,omitempty"`
+	FinalMask             map[string]interface{} `json:"finalmask,omitempty"`
+	RawSettings           map[string]interface{} `json:"settings,omitempty"`
+	StreamSettings        map[string]interface{} `json:"streamSettings,omitempty"`
+	Sniffing              map[string]interface{} `json:"sniffing,omitempty"`
+}
+
+// HysteriaACMESpec defines built-in ACME certificate issuance for Hysteria 2 server.
+type HysteriaACMESpec struct {
+	Domains    []string `json:"domains,omitempty"`
+	Email      string   `json:"email,omitempty"`
+	CA         string   `json:"ca,omitempty"`         // "letsencrypt" or "zerossl"
+	Type       string   `json:"type,omitempty"`       // "http", "tls", "dns"
+	ListenHost string   `json:"listenHost,omitempty"`
+	Dir        string   `json:"dir,omitempty"`
+	AltPort    int      `json:"altPort,omitempty"`
+	EABKid     string   `json:"eabKid,omitempty"`
+	EABHmacKey string   `json:"eabHmacKey,omitempty"`
+}
+
+// HysteriaQUICSpec configures Hysteria 2 QUIC transport parameters.
+type HysteriaQUICSpec struct {
+	InitStreamReceiveWindow uint64 `json:"initStreamReceiveWindow,omitempty"`
+	MaxStreamReceiveWindow  uint64 `json:"maxStreamReceiveWindow,omitempty"`
+	InitConnReceiveWindow   uint64 `json:"initConnReceiveWindow,omitempty"`
+	MaxConnReceiveWindow    uint64 `json:"maxConnReceiveWindow,omitempty"`
+	MaxIdleTimeout          string `json:"maxIdleTimeout,omitempty"`
+	MaxIncomingStreams      int64  `json:"maxIncomingStreams,omitempty"`
+	DisablePathMTUDiscovery bool   `json:"disablePathMTUDiscovery,omitempty"`
+}
+
+// HysteriaSniffSpec configures Hysteria 2 native sniffing.
+type HysteriaSniffSpec struct {
+	Enable        bool   `json:"enable,omitempty"`
+	Timeout       string `json:"timeout,omitempty"`
+	RewriteDomain bool   `json:"rewriteDomain,omitempty"`
+}
+
+// HysteriaACLSpec configures Hysteria 2 native ACL routing/blocking rules.
+type HysteriaACLSpec struct {
+	Inline        []string `json:"inline,omitempty"`
+	File          string   `json:"file,omitempty"`
+	GeoIP         string   `json:"geoip,omitempty"`
+	GeoSite       string   `json:"geosite,omitempty"`
+	GeoUpdateInterval string `json:"geoUpdateInterval,omitempty"`
 }

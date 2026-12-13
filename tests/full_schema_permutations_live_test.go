@@ -15,7 +15,7 @@ import (
 
 	"github.com/blackalex1/sentinel-core/pkg/ast"
 	"github.com/blackalex1/sentinel-core/pkg/builder"
-	"github.com/blackalex1/sentinel-core/pkg/compiler/hysteria"
+	hyclient "github.com/blackalex1/sentinel-core/pkg/compiler/hysteria/client"
 	"github.com/blackalex1/sentinel-core/pkg/crypto"
 	"github.com/blackalex1/sentinel-core/pkg/matrix"
 )
@@ -175,7 +175,7 @@ func TestLive_FullSchemaPermutations_VLESS_Xray(t *testing.T) {
 			cfg := compileStrictClient(t, ast.CoreXray, &ast.ServerProfile{
 				Name:       "kcp-" + kcpType,
 				Protocol:   ast.ProtoVLESS,
-				Address:    "203.0.113.10",
+				Address:    "10.0.0.10", // Xray 26.11+ requires private IP or domain when VLESS has no TLS/encryption
 				Port:       nextTestPort(),
 				UUID:       "e99dc462-8409-4e45-bf28-665544332211",
 				Transport:  ast.TransportKCP,
@@ -195,10 +195,15 @@ func TestLive_FullSchemaPermutations_VLESS_Xray(t *testing.T) {
 
 		for _, sec := range secs {
 			t.Run("Outbound_"+tr.name+"_"+sec, func(t *testing.T) {
+				addr := "203.0.113.11"
+				if sec == ast.SecurityNone {
+					// Xray 26.11+ prohibits plaintext VLESS to public IPs; private IP exercises SecurityNone permutations.
+					addr = "10.0.0.11"
+				}
 				node := &ast.ServerProfile{
 					Name:        tr.name + "-" + sec,
 					Protocol:    ast.ProtoVLESS,
-					Address:     "203.0.113.11",
+					Address:     addr,
 					Port:        443,
 					UUID:        "e99dc462-8409-4e45-bf28-665544332211",
 					Transport:   tr.transport,
@@ -293,10 +298,15 @@ func TestLive_FullSchemaPermutations_VLESS_Xray(t *testing.T) {
 		{"vlessenc_mlkem768_pq", testVlessEncPQClient},
 	} {
 		t.Run("Outbound_Encryption_"+enc.name, func(t *testing.T) {
+			addr := "203.0.113.14"
+			if enc.val == "none" {
+				// Xray 26.11+ prohibits plaintext VLESS without encryption/TLS to public IPs.
+				addr = "10.0.0.14"
+			}
 			cfg := compileStrictClient(t, ast.CoreXray, &ast.ServerProfile{
 				Name:       "enc-" + enc.name,
 				Protocol:   ast.ProtoVLESS,
-				Address:    "203.0.113.14",
+				Address:    addr,
 				Port:       443,
 				UUID:       "e99dc462-8409-4e45-bf28-665544332211",
 				Transport:  ast.TransportXHTTP,
@@ -624,7 +634,7 @@ func TestLive_FullSchemaPermutations_Hysteria2_AllEngines(t *testing.T) {
 					BandwidthDown:        "500 mbps",
 					PinnedPeerCertSha256: pin,
 				}
-				comp := hysteria.NewCompiler()
+				comp := hyclient.NewCompiler()
 				cfg, _, err := comp.Compile(&ast.ConfigSpec{
 					TargetCore:    ast.CoreHysteria2,
 					LogLevel:      "info",

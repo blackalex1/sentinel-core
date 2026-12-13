@@ -136,4 +136,40 @@ func handleBuildFailover() {
 	fmt.Println(res.ConfigJSON)
 }
 
+func handleCertPin() {
+	fs := flag.NewFlagSet("cert-pin", flag.ExitOnError)
+	addr := fs.String("addr", "", "Remote TLS server address")
+	port := fs.Int("port", 443, "Remote TLS port")
+	sni := fs.String("sni", "", "TLS SNI server name")
+	timeoutMs := fs.Int("timeout-ms", 5000, "Timeout in milliseconds")
+	certFile := fs.String("cert-file", "", "Local PEM certificate file")
+	_ = fs.Parse(os.Args[2:])
+
+	var res diagnostics.CertPinResult
+	if *certFile != "" {
+		pemBytes, err := os.ReadFile(*certFile)
+		if err != nil {
+			res = diagnostics.CertPinResult{Success: false, Error: err.Error()}
+		} else {
+			pin, err := diagnostics.CertPinSHA256FromPEM(pemBytes)
+			if err != nil {
+				res = diagnostics.CertPinResult{Success: false, Error: err.Error()}
+			} else {
+				res = diagnostics.CertPinResult{Success: true, PinSHA256: pin}
+			}
+		}
+	} else if *addr != "" {
+		res = diagnostics.FetchTLSCertPinSHA256(*addr, *port, *sni, time.Duration(*timeoutMs)*time.Millisecond)
+	} else {
+		res = diagnostics.CertPinResult{Success: false, Error: "--addr or --cert-file is required"}
+	}
+
+	out, _ := json.Marshal(res)
+	fmt.Println(string(out))
+	if !res.Success {
+		exitFunc(1)
+	}
+}
+
+
 

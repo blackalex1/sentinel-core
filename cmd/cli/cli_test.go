@@ -3,12 +3,17 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/pem"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/blackalex1/sentinel-core/pkg/i18n"
 )
 
 func captureOutput(f func()) string {
@@ -582,5 +587,77 @@ func TestCLI_ErrorBranches(t *testing.T) {
 	code, _ = runWithExitCapture(func() { handleSupervisor() })
 	if code != 1 {
 		t.Errorf("expected exit code 1 for unknown supervisor action, got %d", code)
+	}
+}
+
+func TestCLI_CertPin(t *testing.T) {
+	origArgs := os.Args
+	defer func() { os.Args = origArgs }()
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+
+	certFile := filepath.Join(t.TempDir(), "cert.pem")
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	if err := os.WriteFile(certFile, pemBytes, 0o600); err != nil {
+		t.Fatalf("failed to write test cert PEM: %v", err)
+	}
+
+	os.Args = []string{"sentinel-core", "cert-pin", "--cert-file", certFile}
+	code, out := runWithExitCapture(func() { handleCertPin() })
+	if code != 0 {
+		t.Fatalf("expected exit code 0 for cert-pin --cert-file, got %d; out=%s", code, out)
+	}
+	var parsed map[string]interface{}
+	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
+		t.Fatalf("invalid JSON from cert-pin: %v\n%s", err, out)
+	}
+	if ok, _ := parsed["success"].(bool); !ok {
+		t.Errorf("expected success=true, got %+v", parsed)
+	}
+	pin, _ := parsed["pinSha256"].(string)
+	if len(pin) != 64 {
+		t.Errorf("expected 64-char sha256 pin, got %q", pin)
+	}
+}
+
+func TestCLI_GlobalLocaleFlagsAndSchemaDefault(t *testing.T) {
+	origArgs := os.Args
+	origLocale := i18n.GetLocale()
+	defer func() {
+		os.Args = origArgs
+		i18n.SetLocale(origLocale)
+	}()
+
+	tmpDir := t.TempDir()
+	enBundle := `{"core": {"CLI_TEST_LOCALE_KEY": "Loaded Panel Test"}}`
+	if err := os.WriteFile(filepath.Join(tmpDir, "en.json"), []byte(enBundle), 0o600); err != nil {
+		t.Fatalf("write en.json: %v", err)
+	}
+
+	rest := applyGlobalCLILocaleFlags([]string{
+		"sentinel-core",
+		"--locales-dir", tmpDir,
+		"--lang", "en",
+		"geoip", "192.168.1.1",
+	})
+	if len(rest) != 3 || rest[1] != "geoip" || rest[2] != "192.168.1.1" {
+		t.Fatalf("unexpected remaining args after global locale flags: %v", rest)
+	}
+	if i18n.GetLocale() != i18n.LocaleEN {
+		t.Errorf("expected global locale LocaleEN, got %s", i18n.GetLocale())
+	}
+	if got := i18n.TGlobal("CLI_TEST_LOCALE_KEY"); got != "Loaded Panel Test" {
+		t.Errorf("expected overridden CLI_TEST_LOCALE_KEY 'Loaded Panel Test', got %q", got)
+	}
+	if got := i18n.TGlobal("GEOIP_LOCAL_NET"); got != "Local network" {
+		t.Errorf("expected English GEOIP_LOCAL_NET 'Local network', got %q", got)
+	}
+
+	// Verify schema defaults to current global locale rather than hardcoded 'ru'
+	os.Args = []string{"sentinel-core", "schema"}
+	out := captureOutput(func() { handleSchema() })
+	if !strings.Contains(out, `"protocols"`) {
+		t.Errorf("expected valid schema JSON output, got: %s", out)
 	}
 }

@@ -2,7 +2,7 @@ package xray
 
 import (
 	"github.com/blackalex1/sentinel-core/pkg/i18n"
-	"github.com/blackalex1/sentinel-core/pkg/matrix/fields"
+	"github.com/blackalex1/sentinel-core/pkg/matrix/fields/common"
 	"github.com/blackalex1/sentinel-core/pkg/matrix/types"
 )
 
@@ -81,7 +81,7 @@ func GetOutboundWARPCapability(lang string) types.ProtocolCapability {
 					},
 				},
 			},
-			fields.BuildOutboundFallbackTab(lang),
+			common.BuildOutboundFallbackTab(lang),
 		},
 	}
 }

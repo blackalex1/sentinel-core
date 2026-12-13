@@ -470,4 +470,59 @@ func TestUnifiedSecurityEngine_AuxiliaryMethods(t *testing.T) {
 	}
 }
 
+func TestUnifiedSecurityEngine_RegressionFixes(t *testing.T) {
+	engine := NewUnifiedSecurityEngine(0)
+	// Repeated Stop() calls must be idempotent and never panic
+	defer func() {
+		engine.Stop()
+		engine.Stop()
+	}()
+
+	engine.ConfigurePolicy(SecurityPolicyConfig{
+		Mode:           ModeStrictBlock,
+		ProtectedPorts: []int{22},
+	})
+
+	// DefaultEntity must not bypass security rules
+	v := engine.AuditConnection(SecurityAuditRequest{
+		CallerID:      "DefaultEntity",
+		DestinationIP: "198.51.100.5",
+		Port:          22,
+		Protocol:      "TCP",
+		Platform:      "windows",
+	})
+	if !v.IsBlocked || v.Action != "BLOCK" {
+		t.Errorf("expected DefaultEntity to be blocked on protected port 22, got: %+v", v)
+	}
+	engine.mu.RLock()
+	_, defBanned := engine.bannedEntities["DefaultEntity"]
+	engine.mu.RUnlock()
+	if defBanned {
+		t.Errorf("expected DefaultEntity not to be globally banned while still blocked per connection")
+	}
+
+	// Threshold boundary >= MaxThreshold (2 attempts with MaxThreshold=2 must block on attempt 2)
+	engine2 := NewUnifiedSecurityEngine(0)
+	defer engine2.Stop()
+	engine2.ConfigurePolicy(SecurityPolicyConfig{
+		Mode:           ModeThresholdBlock,
+		BlockThreshold: 5,
+		ProtectedPorts: []int{22},
+	})
+	req := SecurityAuditRequest{
+		CallerID:      "threshold-client",
+		DestinationIP: "198.51.100.6",
+		Port:          22,
+		MaxThreshold:  2,
+	}
+	v1 := engine2.AuditConnection(req)
+	v2 := engine2.AuditConnection(req)
+	if v1.IsBlocked {
+		t.Errorf("expected 1st attempt (< MaxThreshold=2) to be allowed, got: %+v", v1)
+	}
+	if !v2.IsBlocked || v2.Action != "BLOCK" {
+		t.Errorf("expected 2nd attempt (>= MaxThreshold=2) to be blocked, got: %+v", v2)
+	}
+}
+
 

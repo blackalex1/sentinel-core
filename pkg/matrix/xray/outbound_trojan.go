@@ -3,7 +3,9 @@ package xray
 import (
 	"github.com/blackalex1/sentinel-core/pkg/ast"
 	"github.com/blackalex1/sentinel-core/pkg/i18n"
-	"github.com/blackalex1/sentinel-core/pkg/matrix/fields"
+	"github.com/blackalex1/sentinel-core/pkg/matrix/fields/common"
+	sbfields "github.com/blackalex1/sentinel-core/pkg/matrix/fields/singbox"
+	xrfields "github.com/blackalex1/sentinel-core/pkg/matrix/fields/xray"
 	"github.com/blackalex1/sentinel-core/pkg/matrix/types"
 )
 
@@ -11,7 +13,7 @@ import (
 func GetOutboundTrojanCapability(lang string) types.ProtocolCapability {
 	loc := i18n.Locale(lang)
 	engineTransports := map[string][]string{
-		"xray-core": {"tcp", "ws", "grpc", "httpupgrade", "xhttp"},
+		"xray-core": {"tcp", "ws", "grpc", "httpupgrade", "xhttp", "mkcp"},
 		"sing-box":  {"tcp", "ws", "grpc", "httpupgrade", "h2"},
 	}
 	engineSecurity := map[string][]string{
@@ -26,15 +28,15 @@ func GetOutboundTrojanCapability(lang string) types.ProtocolCapability {
 		DefaultTransport:    "tcp",
 		DefaultSecurity:     "tls",
 		SupportedEngines:    []string{"xray-core", "sing-box"},
-		SupportedTransports: []string{"tcp", "ws", "grpc", "httpupgrade", "xhttp", "h2"},
+		SupportedTransports: []string{"tcp", "ws", "grpc", "httpupgrade", "xhttp", "h2", "mkcp"},
 		SupportedSecurity:   []string{"tls", "reality", "none"},
 		EngineTransports:    engineTransports,
 		EngineSecurity:      engineSecurity,
 		EngineFingerprints: map[string][]string{
-			"xray-core": fields.OutboundFingerprintValues(),
-			"sing-box":  fields.OutboundFingerprintValues(),
+			"xray-core": common.OutboundFingerprintValues(),
+			"sing-box":  common.OutboundFingerprintValues(),
 		},
-		Tabs: []string{"basic", "transport", "security", "fallbacks"},
+		Tabs: []string{"basic", "transport", "security", "fallbacks", "xray_advanced", "singbox_advanced"},
 		TabDefinitions: []types.TabDefinition{
 			{
 				ID:    "basic",
@@ -95,14 +97,14 @@ func GetOutboundTrojanCapability(lang string) types.ProtocolCapability {
 				Groups: []types.FieldGroup{
 					{
 						ID: "transport_group",
-						Fields: []types.FormField{
+						Fields: append([]types.FormField{
 							{
 								ID:          "ob-network",
 								TargetField: "network",
 								Type:        "select",
 								Label:       i18n.T(loc, "UI_FIELD_NETWORK"),
 								Default:     "tcp",
-								Options:     fields.OutboundNetworkOptionsFor([]string{"tcp", "ws", "grpc", "httpupgrade", "xhttp", "h2"}, engineTransports),
+								Options:     common.OutboundNetworkOptionsFor([]string{"tcp", "ws", "grpc", "httpupgrade", "xhttp", "h2", "mkcp"}, engineTransports),
 								GridColumn:  "col-12",
 							},
 							{
@@ -111,7 +113,7 @@ func GetOutboundTrojanCapability(lang string) types.ProtocolCapability {
 								Type:             "select",
 								Label:            i18n.T(loc, "UI_FIELD_HEADER_TYPE"),
 								Default:          "",
-								Options:          fields.OutboundTCPHeaderTypeOptions(lang),
+								Options:          common.OutboundTCPHeaderTypeOptions(lang),
 								SupportedEngines: []string{"xray-core"},
 								ShowIf:           map[string]interface{}{"network": "tcp"},
 								GridColumn:       "col-12",
@@ -122,7 +124,7 @@ func GetOutboundTrojanCapability(lang string) types.ProtocolCapability {
 								Type:             "select",
 								Label:            i18n.T(loc, "UI_FIELD_XHTTP_MODE"),
 								Default:          "auto",
-								Options:          fields.OutboundXHTTPModeOptions(),
+								Options:          common.OutboundXHTTPModeOptions(),
 								SupportedEngines: []string{"xray-core"},
 								ShowIf:           map[string]interface{}{"network": "xhttp"},
 								GridColumn:       "col-12",
@@ -164,7 +166,7 @@ func GetOutboundTrojanCapability(lang string) types.ProtocolCapability {
 								ShowIf:           map[string]interface{}{"network": "grpc"},
 								GridColumn:       "col-4",
 							},
-						},
+						}, append(xrfields.BuildOutboundTransportExtraFields(lang, true), sbfields.BuildOutboundTransportExtraFields(lang)...)...),
 					},
 				},
 			},
@@ -175,14 +177,14 @@ func GetOutboundTrojanCapability(lang string) types.ProtocolCapability {
 				Groups: []types.FieldGroup{
 					{
 						ID: "security_group",
-						Fields: []types.FormField{
+						Fields: append([]types.FormField{
 							{
 								ID:          "ob-security",
 								TargetField: "security",
 								Type:        "select",
 								Label:       i18n.T(loc, "UI_FIELD_SECURITY"),
 								Default:     "tls",
-								Options:     fields.OutboundSecurityOptions([]string{"tls", "reality", "none"}, engineSecurity, lang),
+								Options:     common.OutboundSecurityOptions([]string{"tls", "reality", "none"}, engineSecurity, lang),
 								GridColumn:  "col-12",
 							},
 							{
@@ -200,7 +202,7 @@ func GetOutboundTrojanCapability(lang string) types.ProtocolCapability {
 								Type:        "select",
 								Label:       i18n.T(loc, "UI_FIELD_FINGERPRINT"),
 								Default:     "chrome",
-								Options:     fields.OutboundFingerprintOptions(),
+								Options:     common.OutboundFingerprintOptions(),
 								ShowIf:      map[string]interface{}{"security": []string{"tls", "reality"}},
 								GridColumn:  "col-6",
 							},
@@ -238,25 +240,20 @@ func GetOutboundTrojanCapability(lang string) types.ProtocolCapability {
 								Type:        "text",
 								Label:       i18n.T(loc, "UI_FIELD_ALPN"),
 								Default:     "",
-								Options:     fields.OutboundALPNOptions(lang),
+								Options:     common.OutboundALPNOptions(lang),
 								Placeholder: "h2,http/1.1",
 								ShowIf:      map[string]interface{}{"security": "tls"},
 								GridColumn:  "col-6",
 							},
-							{
-								ID:          "ob-insecure",
-								TargetField: "allowInsecure",
-								Type:        "checkbox",
-								Label:       i18n.T(loc, "UI_FIELD_ALLOW_INSECURE"),
-								Default:     false,
-								ShowIf:      map[string]interface{}{"security": "tls"},
-								GridColumn:  "col-6",
-							},
-						},
+							common.BuildOutboundPinSHA256Field(lang, []string{"xray-core"}, map[string]interface{}{"security": "tls"}),
+							common.BuildOutboundAllowInsecureField(lang, []string{"sing-box"}, map[string]interface{}{"security": "tls"}, "col-6"),
+						}, append(xrfields.BuildOutboundSecurityExtraFields(lang, true), sbfields.BuildOutboundTLSExtraFields(lang)...)...),
 					},
 				},
 			},
-			fields.BuildOutboundFallbackTab(lang),
+			common.BuildOutboundFallbackTab(lang),
+			xrfields.BuildOutboundAdvancedTab(lang),
+			sbfields.BuildOutboundAdvancedTab(lang, true),
 		},
 	}
 }

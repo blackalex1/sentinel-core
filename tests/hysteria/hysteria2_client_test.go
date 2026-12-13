@@ -4,36 +4,39 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"runtime"
 	"testing"
 
 	"github.com/blackalex1/sentinel-core/pkg/ast"
 	"github.com/blackalex1/sentinel-core/pkg/builder"
-	"github.com/blackalex1/sentinel-core/pkg/compiler/hysteria"
+	hyclient "github.com/blackalex1/sentinel-core/pkg/compiler/hysteria/client"
 	"github.com/blackalex1/sentinel-core/pkg/compiler/singbox"
 	"github.com/blackalex1/sentinel-core/pkg/parser"
 	"github.com/blackalex1/sentinel-core/pkg/routing"
 )
 
 func findCoreBin(name string) string {
-	candidates := []string{
-		"../../bin/" + name,
-		"../../bin/" + name + ".exe",
-		"../../../panel/bin/" + name,
-		"../../../panel/bin/" + name + ".exe",
-		"../../panel/bin/" + name,
-		"../../panel/bin/" + name + ".exe",
-		"../bin/" + name,
-		"../bin/" + name + ".exe",
-		"bin/" + name,
-		"bin/" + name + ".exe",
+	var names []string
+	if runtime.GOOS == "windows" {
+		names = []string{name + ".exe", name}
+		if name == "hysteria" {
+			names = append(names, "hysteria-windows-amd64.exe")
+		}
+	} else {
+		names = []string{name, name + ".exe"}
 	}
-	for _, c := range candidates {
-		if fi, err := os.Stat(c); err == nil && !fi.IsDir() {
-			return c
+	for _, dir := range []string{"../../bin", "../../../panel/bin", "../../panel/bin", "../bin", "bin"} {
+		for _, n := range names {
+			c := dir + "/" + n
+			if fi, err := os.Stat(c); err == nil && !fi.IsDir() {
+				return c
+			}
 		}
 	}
-	if lp, err := exec.LookPath(name); err == nil {
-		return lp
+	for _, n := range names {
+		if lp, err := exec.LookPath(n); err == nil {
+			return lp
+		}
 	}
 	return ""
 }
@@ -57,7 +60,7 @@ func TestHysteria2_Client_StandardPassword(t *testing.T) {
 		ServerNode: profile,
 	}
 
-	comp := hysteria.NewCompiler()
+	comp := hyclient.NewCompiler()
 	cfgJSON, warnings, err := comp.Compile(spec)
 	if err != nil {
 		t.Fatalf("failed to compile native Hysteria 2 client config: %v", err)
@@ -113,7 +116,7 @@ func TestHysteria2_Client_SalamanderObfs_PortHopping(t *testing.T) {
 		ServerNode: profile,
 	}
 
-	comp := hysteria.NewCompiler()
+	comp := hyclient.NewCompiler()
 	cfgJSON, _, err := comp.Compile(spec)
 	if err != nil {
 		t.Fatalf("failed to compile Hysteria 2 obfs config: %v", err)
@@ -158,7 +161,7 @@ func TestHysteria2_Client_BandwidthAndPinnedCert(t *testing.T) {
 		ServerNode: profile,
 	}
 
-	comp := hysteria.NewCompiler()
+	comp := hyclient.NewCompiler()
 	cfgJSON, _, err := comp.Compile(spec)
 	if err != nil {
 		t.Fatalf("failed to compile config: %v", err)

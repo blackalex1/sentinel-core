@@ -63,8 +63,12 @@ func TestController_Configure_And_GetStatus(t *testing.T) {
 	logFile := filepath.Join(tmpDir, "sb.log")
 	_ = os.WriteFile(logFile, []byte("test singbox log line\n"), 0644)
 
-	ctrl.Configure(sbAddr, []int{hyPort}, map[string]string{
-		"sing-box": logFile,
+	ctrl.Configure(SupervisorConfig{
+		ClashAddr:     sbAddr,
+		HysteriaPorts: []int{hyPort},
+		LogPaths: map[string]string{
+			"sing-box": logFile,
+		},
 	})
 
 	status := ctrl.GetStatus()
@@ -141,8 +145,8 @@ func TestController_GetUnifiedTraffic(t *testing.T) {
 	hyMux.HandleFunc("/traffic", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"shared@test.com": map[string]int64{"tx": 3000, "rx": 1500},
-			"hy-only@test.com": map[string]int64{"tx": 4000, "rx": 2000},
+			"shared@test.com":  map[string]int64{"tx": 1500, "rx": 3000},
+			"hy-only@test.com": map[string]int64{"tx": 2000, "rx": 4000},
 		})
 	})
 	hyMux.HandleFunc("/online", func(w http.ResponseWriter, r *http.Request) {
@@ -157,7 +161,10 @@ func TestController_GetUnifiedTraffic(t *testing.T) {
 	defer hyServer.Close()
 
 	ctrl := GetController()
-	ctrl.Configure(sbAddr, []int{hyPort}, nil)
+	ctrl.Configure(SupervisorConfig{
+		ClashAddr:     sbAddr,
+		HysteriaPorts: []int{hyPort},
+	})
 
 	traffic, err := ctrl.GetUnifiedTraffic()
 	if err != nil {
@@ -203,7 +210,7 @@ func TestFetchHysteriaTraffic_ConsecutivePollsNoCompounding(t *testing.T) {
 	hyMux.HandleFunc("/traffic", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"user1@test.com": map[string]int64{"tx": 5000, "rx": 2500},
+			"user1@test.com": map[string]int64{"tx": 2500, "rx": 5000},
 		})
 	})
 	hyMux.HandleFunc("/online", func(w http.ResponseWriter, r *http.Request) {
@@ -283,7 +290,10 @@ func TestController_KickClient(t *testing.T) {
 	defer hyServer.Close()
 
 	ctrl := GetController()
-	ctrl.Configure(sbAddr, []int{hyPort}, nil)
+	ctrl.Configure(SupervisorConfig{
+		ClashAddr:     sbAddr,
+		HysteriaPorts: []int{hyPort},
+	})
 
 	err = ctrl.KickClient("target@test.com")
 	if err != nil {
@@ -2098,4 +2108,153 @@ func TestSessionTracker_IPv6_FullAttributionAndCorrelation(t *testing.T) {
 	if disconnectedEmail := st.FindClientByIP("2001:db8:cafe::77"); disconnectedEmail != "" {
 		t.Errorf("expected hy2_json_user@test.com session to be removed, but found %q", disconnectedEmail)
 	}
+}
+
+func TestSingBox_RegressionFixes(t *testing.T) {
+	// 1. ResolveSingBoxUser must return "" when multiple Sing-box sessions are active
+	st := &SessionTracker{
+		sessions:         make(map[string]*SessionInfo),
+		singboxConns:     make(map[string]string),
+		singboxAddrUsers: make(map[string]string),
+		events:           make([]*SessionEvent, 0, 100),
+	}
+	st.RegisterExternalConnect("singbox", "alice@example.com", "198.51.100.10")
+	st.RegisterExternalConnect("singbox", "bob@example.com", "198.51.100.11")
+	if resolved := st.ResolveSingBoxUser("127.0.0.1", "54321"); resolved != "" {
+		t.Errorf("expected ambiguous SingBox user resolution with 2 active clients to return empty string, got %q", resolved)
+	}
+
+	// 2. Mock Clash API verifying CloseSingBoxConnections(addr, "") closes all connections
+	// and FetchSingBoxTraffic does not attribute loopback/empty-user probes to sbLastSeenUser.
+	deletedIDs := make(map[string]bool)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/connections", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"downloadTotal": 100,
+			"uploadTotal": 50,
+			"connections": [
+				{
+					"id": "conn-alice",
+					"download": 100,
+					"upload": 50,
+					"metadata": {"user": "alice@example.com", "sourceIP": "198.51.100.10"}
+				},
+				{
+					"id": "conn-loopback-probe",
+					"download": 900,
+					"upload": 900,
+					"metadata": {"sourceIP": "127.0.0.1"}
+				}
+			]
+		}`))
+	})
+	mux.HandleFunc("/connections/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			id := strings.TrimPrefix(r.URL.Path, "/connections/")
+			deletedIDs[id] = true
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	addr := strings.TrimPrefix(srv.URL, "http://")
+
+	traffic, err := FetchSingBoxTraffic(addr)
+	if err != nil {
+		t.Fatalf("FetchSingBoxTraffic failed: %v", err)
+	}
+	if ct, ok := traffic["alice@example.com"]; !ok || ct.DownBytes != 100 {
+		t.Errorf("expected only alice's 100 download bytes (without 900-byte loopback fallback pollution), got: %+v", traffic)
+	}
+
+	if err := CloseSingBoxConnections(addr, ""); err != nil {
+		t.Fatalf("CloseSingBoxConnections(all) failed: %v", err)
+	}
+	if !deletedIDs["conn-alice"] || !deletedIDs["conn-loopback-probe"] {
+		t.Errorf("expected all connections to be closed when email is empty, deleted=%+v", deletedIDs)
+	}
+}
+
+func TestController_XrayAPIAddrAndWorkDirResolution(t *testing.T) {
+	// 1. Explicit XrayAPIAddr via SupervisorConfig overrides default 127.0.0.1:10085
+	ctrl := GetController()
+	ctrl.Configure(SupervisorConfig{XrayAPIAddr: "127.0.0.1:10091"})
+	if got := ctrl.getActiveXrayAddr(); got != "127.0.0.1:10091" {
+		t.Errorf("expected active Xray API addr 127.0.0.1:10091, got %q", got)
+	}
+	// Reset to non-explicit default state so later tests aren't pinned to 10091
+	ctrl.mu.Lock()
+	ctrl.xrayAddrExplicit = false
+	ctrl.xrayAPIAddr = "127.0.0.1:10085"
+	ctrl.mu.Unlock()
+
+	// 2. extractXrayAPIAddrFromJSON extracts custom api inbound address
+	xrayCfgJSON := []byte(`{
+		"inbounds": [
+			{"tag": "vless-in", "port": 443, "listen": "::", "protocol": "vless"},
+			{"tag": "api", "port": 10087, "listen": "127.0.0.1", "protocol": "dokodemo-door"}
+		]
+	}`)
+	if got := extractXrayAPIAddrFromJSON(xrayCfgJSON); got != "127.0.0.1:10087" {
+		t.Errorf("expected extracted api inbound addr 127.0.0.1:10087, got %q", got)
+	}
+
+	// 3. resolveSingboxWorkDir uses cache_file parent when absolute, else config dir
+	tmpDir := t.TempDir()
+	binDir := filepath.Join(tmpDir, "bin")
+	cfgDir := filepath.Join(tmpDir, "cfg")
+	customWork := filepath.Join(tmpDir, "workdir")
+	_ = os.MkdirAll(binDir, 0755)
+	_ = os.MkdirAll(cfgDir, 0755)
+
+	cfgWithoutWorkDir := filepath.Join(cfgDir, "sb1.json")
+	_ = os.WriteFile(cfgWithoutWorkDir, []byte(`{"experimental":{"cache_file":{"path":"cache.db"}}}`), 0644)
+	if got := resolveSingboxWorkDir(cfgWithoutWorkDir, binDir); got != cfgDir {
+		t.Errorf("expected fallback workDir to config dir %q, got %q", cfgDir, got)
+	}
+
+	cfgWithWorkDir := filepath.Join(cfgDir, "sb2.json")
+	absCache := filepath.Join(customWork, "cache.db")
+	payload, _ := json.Marshal(map[string]any{
+		"experimental": map[string]any{
+			"cache_file": map[string]any{"path": absCache},
+		},
+	})
+	_ = os.WriteFile(cfgWithWorkDir, payload, 0644)
+	if got := resolveSingboxWorkDir(cfgWithWorkDir, binDir); got != customWork {
+		t.Errorf("expected explicit workDir %q, got %q", customWork, got)
+	}
+
+	// 4. safeRulePath rejects UNC / null byte paths
+	if _, ok := safeRulePath(`\\evil\share\rule.srs`, tmpDir); ok {
+		t.Errorf("expected UNC path to be rejected by safeRulePath")
+	}
+	if _, ok := safeRulePath("rules/ok\x00.srs", tmpDir); ok {
+		t.Errorf("expected null-byte path to be rejected by safeRulePath")
+	}
+}
+
+func TestSessionTracker_GracefulStop(t *testing.T) {
+	// Zero-value Stop must be safe (no panic)
+	var zeroTracker SessionTracker
+	zeroTracker.Stop()
+
+	st := NewSessionTracker()
+	done := make(chan struct{})
+	go func() {
+		st.Stop()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("SessionTracker.Stop() timed out waiting for cleaner goroutine exit")
+	}
+
+	// Second Stop call must be idempotent and return immediately
+	st.Stop()
 }

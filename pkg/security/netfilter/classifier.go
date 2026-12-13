@@ -1,8 +1,9 @@
 package netfilter
 
 import (
-	"fmt"
 	"strings"
+
+	"github.com/blackalex1/sentinel-core/pkg/i18n"
 )
 
 // ThreatLevel defines the severity level of a classified network event.
@@ -39,8 +40,8 @@ func DefaultClassifierPolicy() ClassifierPolicy {
 	return ClassifierPolicy{
 		VPNVMID:                    100,
 		SensitivePorts:             []int{22, 23, 3389, 3306, 5432, 27017, 6379, 8006, 9200, 2375},
-		WhitelistPorts:            []int{80, 443, 53, 123, 8080, 8443},
-		VPNPorts:                  []int{443, 8443, 2083, 2087, 2096, 80},
+		WhitelistPorts:             []int{80, 443, 53, 123, 8080, 8443},
+		VPNPorts:                   []int{443, 8443, 2083, 2087, 2096, 80},
 		AlertVPNClientUnusualPorts: false,
 	}
 }
@@ -70,16 +71,21 @@ func isVPNVMID(vmid int, policy ClassifierPolicy) bool {
 	return containsInt(policy.VPNVMIDs, vmid)
 }
 
-func localizedVerdict(isRu bool, level ThreatLevel, ruLabel, ruDesc, enLabel, enDesc string) ClassificationResult {
-	if isRu {
-		return ClassificationResult{RiskLevel: level, Label: ruLabel, Description: ruDesc}
+func verdict(loc i18n.Locale, level ThreatLevel, labelKey string, labelArgs []interface{}, descKey string, descArgs []interface{}) ClassificationResult {
+	return ClassificationResult{
+		RiskLevel:   level,
+		Label:       i18n.T(loc, labelKey, labelArgs...),
+		Description: i18n.T(loc, descKey, descArgs...),
 	}
-	return ClassificationResult{RiskLevel: level, Label: enLabel, Description: enDesc}
 }
 
 // ClassifyConnection analyzes an IptablesEvent against policy rules and returns a structured risk verdict.
 func ClassifyConnection(event IptablesEvent, policy ClassifierPolicy, lang string) ClassificationResult {
-	isRu := strings.ToLower(lang) != "en"
+	clean := strings.TrimSpace(lang)
+	loc := i18n.GetLocale()
+	if clean != "" {
+		loc = i18n.Locale(clean)
+	}
 
 	sensitivePorts := policy.SensitivePorts
 	if len(sensitivePorts) == 0 {
@@ -95,39 +101,24 @@ func ClassifyConnection(event IptablesEvent, policy ClassifierPolicy, lang strin
 	}
 
 	if event.VMID == 0 {
-		return classifyHostTraffic(event, policy, sensitivePorts, isRu)
+		return classifyHostTraffic(event, policy, sensitivePorts, loc)
 	}
 	if isVPNVMID(event.VMID, policy) {
-		return classifyVPNTraffic(event, policy, sensitivePorts, whitelistPorts, vpnPorts, isRu)
+		return classifyVPNTraffic(event, policy, sensitivePorts, whitelistPorts, vpnPorts, loc)
 	}
-	return classifyLXCTraffic(event, policy, sensitivePorts, whitelistPorts, isRu)
+	return classifyLXCTraffic(event, policy, sensitivePorts, whitelistPorts, loc)
 }
 
-func classifyHostTraffic(event IptablesEvent, policy ClassifierPolicy, sensitivePorts []int, isRu bool) ClassificationResult {
+func classifyHostTraffic(event IptablesEvent, policy ClassifierPolicy, sensitivePorts []int, loc i18n.Locale) ClassificationResult {
 	src, dst, dpt := event.Src, event.Dst, event.DPT
 	if event.Direction == "IN" && (dpt == 22 || dpt == 8006) {
 		if containsString(policy.TrustedAdminIPs, src) || src == dst || src == "127.0.0.1" || src == "::1" || src == "localhost" {
-			return localizedVerdict(isRu, LevelInfo,
-				fmt.Sprintf("🟢 Локальный вход на Хост (порт :%d)", dpt),
-				fmt.Sprintf("Информационное: Доверенное подключение к панели управления Хоста с IP %s", src),
-				fmt.Sprintf("🟢 Trusted Host Login (port :%d)", dpt),
-				fmt.Sprintf("Info: Trusted connection to Host management from IP %s", src),
-			)
+			return verdict(loc, LevelInfo, "NF_HOST_TRUSTED_LBL", []interface{}{dpt}, "NF_HOST_TRUSTED_DESC", []interface{}{src})
 		}
 		if !IsPrivateIP(src) {
-			return localizedVerdict(isRu, LevelCritical,
-				fmt.Sprintf("🚨 Вход на Хост (порт :%d) из Интернета", dpt),
-				fmt.Sprintf("КРИТИЧЕСКИЙ РИСК: Попытка подключения к управлению Хостом со внешнего IP %s!", src),
-				fmt.Sprintf("🚨 Internet Host Access (port :%d)", dpt),
-				fmt.Sprintf("CRITICAL RISK: Attempt to access Host management from external IP %s!", src),
-			)
+			return verdict(loc, LevelCritical, "NF_HOST_INET_LBL", []interface{}{dpt}, "NF_HOST_INET_DESC", []interface{}{src})
 		}
-		return localizedVerdict(isRu, LevelWarning,
-			fmt.Sprintf("⚠️ Подозрительный локальный вход на Хост (порт :%d)", dpt),
-			fmt.Sprintf("Внимание: Неавторизованный локальный IP %s подключился к порту управления %d!", src, dpt),
-			fmt.Sprintf("⚠️ Suspicious Local Host Access (port :%d)", dpt),
-			fmt.Sprintf("Warning: Unauthorized local IP %s connected to management port %d!", src, dpt),
-		)
+		return verdict(loc, LevelWarning, "NF_HOST_SUSPICIOUS_LBL", []interface{}{dpt}, "NF_HOST_SUSPICIOUS_DESC", []interface{}{src, dpt})
 	}
 
 	if event.Direction == "OUT" && containsInt(sensitivePorts, dpt) {
@@ -138,78 +129,33 @@ func classifyHostTraffic(event IptablesEvent, policy ClassifierPolicy, sensitive
 			}
 		}
 		if dst == proxmoxIP || dst == "127.0.0.1" || dst == "::1" || dst == "localhost" || dst == src {
-			return localizedVerdict(isRu, LevelInfo,
-				fmt.Sprintf("🟢 Локальное служебное обращение Хоста (порт :%d)", dpt),
-				fmt.Sprintf("Информационное: Локальное обращение хоста к собственному сервису на порту %d", dpt),
-				fmt.Sprintf("🟢 Local Host Service Query (port :%d)", dpt),
-				fmt.Sprintf("Info: Local host query to internal service on port %d", dpt),
-			)
+			return verdict(loc, LevelInfo, "NF_HOST_OUT_LOCAL_LBL", []interface{}{dpt}, "NF_HOST_OUT_LOCAL_DESC", []interface{}{dpt})
 		}
-		return localizedVerdict(isRu, LevelCritical,
-			fmt.Sprintf("🚨 Исходящий запрос Хоста на sensitive порт :%d", dpt),
-			fmt.Sprintf("КРИТИЧЕСКИЙ РИСК: Хост Proxmox VE обратился к чувствительному порту %d внешнего узла %s!", dpt, dst),
-			fmt.Sprintf("🚨 Outbound Host Query to sensitive port :%d", dpt),
-			fmt.Sprintf("CRITICAL RISK: Proxmox Host accessed sensitive port %d of external node %s!", dpt, dst),
-		)
+		return verdict(loc, LevelCritical, "NF_HOST_OUT_SENS_LBL", []interface{}{dpt}, "NF_HOST_OUT_SENS_DESC", []interface{}{dpt, dst})
 	}
 
-	return localizedVerdict(isRu, LevelInfo,
-		"Трафик Хоста",
-		fmt.Sprintf("Соединение с Хостом на порт %d", dpt),
-		"Host Traffic",
-		fmt.Sprintf("Host connection on port %d", dpt),
-	)
+	return verdict(loc, LevelInfo, "NF_HOST_TRAFFIC_LBL", nil, "NF_HOST_TRAFFIC_DESC", []interface{}{dpt})
 }
 
-func classifyVPNTraffic(event IptablesEvent, policy ClassifierPolicy, sensitivePorts, whitelistPorts, vpnPorts []int, isRu bool) ClassificationResult {
+func classifyVPNTraffic(event IptablesEvent, policy ClassifierPolicy, sensitivePorts, whitelistPorts, vpnPorts []int, loc i18n.Locale) ClassificationResult {
 	src, dst, dpt := event.Src, event.Dst, event.DPT
 	if event.Direction == "IN" {
 		if containsInt(vpnPorts, dpt) {
-			return localizedVerdict(isRu, LevelInfo,
-				"VPN-вход (Клиент)",
-				"Легитимное подключение клиента к VPN-серверу",
-				"VPN Inbound (Client)",
-				"Legitimate client connection to VPN server",
-			)
+			return verdict(loc, LevelInfo, "NF_VPN_IN_CLIENT_LBL", nil, "NF_VPN_IN_CLIENT_DESC", nil)
 		}
 		if dpt == 22 {
 			if !IsPrivateIP(src) {
-				return localizedVerdict(isRu, LevelCritical,
-					"🚨 Вход SSH на VPN из Интернета",
-					"КРИТИЧЕСКИЙ РИСК: Попытка входа по SSH на VPN-сервер из внешней сети!",
-					"🚨 SSH Inbound on VPN from Internet",
-					"CRITICAL RISK: SSH login attempt on VPN server from external network!",
-				)
+				return verdict(loc, LevelCritical, "NF_VPN_SSH_INET_LBL", nil, "NF_VPN_SSH_INET_DESC", nil)
 			}
-			return localizedVerdict(isRu, LevelWarning,
-				"⚠️ Локальный SSH на VPN-сервер",
-				"Подозрительно: Попытка локального SSH входа на VPN-сервер",
-				"⚠️ Local SSH to VPN Server",
-				"Suspicious: Local SSH login attempt to VPN server",
-			)
+			return verdict(loc, LevelWarning, "NF_VPN_SSH_LOCAL_LBL", nil, "NF_VPN_SSH_LOCAL_DESC", nil)
 		}
 		if containsInt(sensitivePorts, dpt) {
 			if !IsPrivateIP(src) {
-				return localizedVerdict(isRu, LevelCritical,
-					fmt.Sprintf("🚨 Доступ к sensitive порту :%d из Сети", dpt),
-					fmt.Sprintf("КРИТИЧЕСКИЙ РИСК: Внешний доступ к порту %d на VPN-сервере", dpt),
-					fmt.Sprintf("🚨 Access to sensitive port :%d from Internet", dpt),
-					fmt.Sprintf("CRITICAL RISK: External access to port %d on VPN server", dpt),
-				)
+				return verdict(loc, LevelCritical, "NF_VPN_SENS_INET_LBL", []interface{}{dpt}, "NF_VPN_SENS_INET_DESC", []interface{}{dpt})
 			}
-			return localizedVerdict(isRu, LevelWarning,
-				fmt.Sprintf("⚠️ Локальный доступ к sensitive порту :%d", dpt),
-				fmt.Sprintf("Подозрительно: Локальный доступ к чувствительному порту %d", dpt),
-				fmt.Sprintf("⚠️ Local access to sensitive port :%d", dpt),
-				fmt.Sprintf("Suspicious: Local access to sensitive port %d", dpt),
-			)
+			return verdict(loc, LevelWarning, "NF_VPN_SENS_LOCAL_LBL", []interface{}{dpt}, "NF_VPN_SENS_LOCAL_DESC", []interface{}{dpt})
 		}
-		return localizedVerdict(isRu, LevelInfo,
-			"Входящий трафик VPN-сервера",
-			fmt.Sprintf("Входящий запрос к VPN-серверу на порт %d", dpt),
-			"VPN Inbound Traffic",
-			fmt.Sprintf("Inbound query to VPN server on port %d", dpt),
-		)
+		return verdict(loc, LevelInfo, "NF_VPN_IN_TRAFFIC_LBL", nil, "NF_VPN_IN_TRAFFIC_DESC", []interface{}{dpt})
 	}
 
 	if event.Direction == "OUT" {
@@ -217,52 +163,22 @@ func classifyVPNTraffic(event IptablesEvent, policy ClassifierPolicy, sensitiveP
 		isWhitelisted := containsInt(whitelistPorts, dpt) || dpt == 80 || dpt == 443 || dpt == 53 || dpt == 123
 		if event.IsLocalProcess {
 			if isWhitelisted {
-				return localizedVerdict(isRu, LevelInfo,
-					"Локальный процесс VPN (Безопасный OUT)",
-					fmt.Sprintf("Безопасный исходящий веб-запрос локального процесса VPN на порт %d", dpt),
-					"VPN Local Process (Safe OUT)",
-					fmt.Sprintf("Safe outbound web request from local VPN process on port %d", dpt),
-				)
+				return verdict(loc, LevelInfo, "NF_VPN_PROC_SAFE_LBL", nil, "NF_VPN_PROC_SAFE_DESC", []interface{}{dpt})
 			}
 			if isSensitive {
-				return localizedVerdict(isRu, LevelCritical,
-					fmt.Sprintf("🚨 Локальный процесс VPN: запрос на sensitive порт :%d", dpt),
-					fmt.Sprintf("ОПАСНОСТЬ КОМПРОМЕТАЦИИ: Локальный процесс внутри VPN-контейнера обратился к чувствительному порту %d внешней сети (%s)!", dpt, dst),
-					fmt.Sprintf("🚨 VPN Local Process: query to sensitive port :%d", dpt),
-					fmt.Sprintf("COMPROMISE HAZARD: Local process inside VPN container accessed sensitive port %d of external network (%s)!", dpt, dst),
-				)
+				return verdict(loc, LevelCritical, "NF_VPN_PROC_SENS_LBL", []interface{}{dpt}, "NF_VPN_PROC_SENS_DESC", []interface{}{dpt, dst})
 			}
-			return localizedVerdict(isRu, LevelWarning,
-				fmt.Sprintf("⚠️ Локальный процесс VPN: нетипичный исходящий порт :%d", dpt),
-				fmt.Sprintf("ПОДОЗРИТЕЛЬНО: Локальный процесс внутри VPN-контейнера обратился к неразрешенному порту %d внешней сети (%s)", dpt, dst),
-				fmt.Sprintf("⚠️ VPN Local Process: unusual outbound port :%d", dpt),
-				fmt.Sprintf("SUSPICIOUS: Local process inside VPN container accessed unallowed port %d of external network (%s)", dpt, dst),
-			)
+			return verdict(loc, LevelWarning, "NF_VPN_PROC_UNUSUAL_LBL", []interface{}{dpt}, "NF_VPN_PROC_UNUSUAL_DESC", []interface{}{dpt, dst})
 		}
 
 		if isWhitelisted {
-			return localizedVerdict(isRu, LevelInfo,
-				"VPN-транзит (Безопасный OUT)",
-				fmt.Sprintf("Пересылка безопасного веб-трафика VPN-клиента на порт %d", dpt),
-				"VPN Transit (Safe OUT)",
-				fmt.Sprintf("Forwarding safe web traffic of VPN client on port %d", dpt),
-			)
+			return verdict(loc, LevelInfo, "NF_VPN_TRANSIT_SAFE_LBL", nil, "NF_VPN_TRANSIT_SAFE_DESC", []interface{}{dpt})
 		}
 		if isSensitive {
-			return localizedVerdict(isRu, LevelCritical,
-				fmt.Sprintf("🚨 VPN-клиент: атака на sensitive порт :%d", dpt),
-				fmt.Sprintf("ОПАСНОСТЬ: Подключенный VPN-клиент инициировал исходящую атаку / брутфорс на чувствительный порт %d внешней сети (%s)", dpt, dst),
-				fmt.Sprintf("🚨 VPN Client: attack on sensitive port :%d", dpt),
-				fmt.Sprintf("HAZARD: Connected VPN client initiated outbound probe/attack on sensitive port %d of external network (%s)", dpt, dst),
-			)
+			return verdict(loc, LevelCritical, "NF_VPN_CLIENT_SENS_LBL", []interface{}{dpt}, "NF_VPN_CLIENT_SENS_DESC", []interface{}{dpt, dst})
 		}
 		if IsPrivateIP(dst) {
-			return localizedVerdict(isRu, LevelInfo,
-				"VPN-транзит (Локальный OUT)",
-				fmt.Sprintf("Локальный запрос VPN-клиента на порт %d внутри подсети", dpt),
-				"VPN Transit (Local OUT)",
-				fmt.Sprintf("Local query of VPN client to port %d inside subnet", dpt),
-			)
+			return verdict(loc, LevelInfo, "NF_VPN_TRANSIT_LOCAL_LBL", nil, "NF_VPN_TRANSIT_LOCAL_DESC", []interface{}{dpt})
 		}
 		riskLvl := LevelInfo
 		prefix := ""
@@ -270,18 +186,13 @@ func classifyVPNTraffic(event IptablesEvent, policy ClassifierPolicy, sensitiveP
 			riskLvl = LevelWarning
 			prefix = "⚠️ "
 		}
-		return localizedVerdict(isRu, riskLvl,
-			fmt.Sprintf("%sVPN-клиент: нетипичный исходящий порт :%d", prefix, dpt),
-			fmt.Sprintf("Внимание: Подключенный VPN-клиент обратился к нетипичному внешнему порту %d (%s)", dpt, dst),
-			fmt.Sprintf("%sVPN Client: unusual outbound port :%d", prefix, dpt),
-			fmt.Sprintf("Warning: Connected VPN client accessed unusual external port %d (%s)", dpt, dst),
-		)
+		return verdict(loc, riskLvl, "NF_VPN_CLIENT_UNUSUAL_LBL", []interface{}{prefix, dpt}, "NF_VPN_CLIENT_UNUSUAL_DESC", []interface{}{dpt, dst})
 	}
 
-	return localizedVerdict(isRu, LevelInfo, "Неизвестная активность", "Не удалось классифицировать сетевую активность", "Unknown Activity", "Failed to classify network activity")
+	return verdict(loc, LevelInfo, "NF_UNKNOWN_LBL", nil, "NF_UNKNOWN_DESC", nil)
 }
 
-func classifyLXCTraffic(event IptablesEvent, policy ClassifierPolicy, sensitivePorts, whitelistPorts []int, isRu bool) ClassificationResult {
+func classifyLXCTraffic(event IptablesEvent, policy ClassifierPolicy, sensitivePorts, whitelistPorts []int, loc i18n.Locale) ClassificationResult {
 	vmid, src, dst, dpt := event.VMID, event.Src, event.Dst, event.DPT
 	isSrcPrivate := IsPrivateIP(src)
 	isDstPrivate := IsPrivateIP(dst)
@@ -291,76 +202,31 @@ func classifyLXCTraffic(event IptablesEvent, policy ClassifierPolicy, sensitiveP
 	if event.Direction == "IN" {
 		if isSensitive {
 			if !isSrcPrivate {
-				return localizedVerdict(isRu, LevelCritical,
-					fmt.Sprintf("🚨 Вход на порт :%d из Интернета", dpt),
-					fmt.Sprintf("ОПАСНОСТЬ: Внешний доступ к критическому порту %d с IP %s", dpt, src),
-					fmt.Sprintf("🚨 Port :%d access from Internet", dpt),
-					fmt.Sprintf("HAZARD: External access to critical port %d from IP %s", dpt, src),
-				)
+				return verdict(loc, LevelCritical, "NF_LXC_IN_SENS_INET_LBL", []interface{}{dpt}, "NF_LXC_IN_SENS_INET_DESC", []interface{}{dpt, src})
 			}
-			return localizedVerdict(isRu, LevelWarning,
-				fmt.Sprintf("⚠️ Локальный вход на порт :%d", dpt),
-				fmt.Sprintf("Внимание: Доступ к критическому порту %d из локальной сети с IP %s", dpt, src),
-				fmt.Sprintf("⚠️ Local access to port :%d", dpt),
-				fmt.Sprintf("Warning: Access to critical port %d from local network IP %s", dpt, src),
-			)
+			return verdict(loc, LevelWarning, "NF_LXC_IN_SENS_LOCAL_LBL", []interface{}{dpt}, "NF_LXC_IN_SENS_LOCAL_DESC", []interface{}{dpt, src})
 		}
 		if isWhitelisted || dpt == 80 || dpt == 443 || dpt == 8080 {
-			return localizedVerdict(isRu, LevelInfo,
-				"Безопасный входящий трафик",
-				fmt.Sprintf("Запрос на разрешенный порт %d", dpt),
-				"Safe Inbound Traffic",
-				fmt.Sprintf("Query to allowed port %d", dpt),
-			)
+			return verdict(loc, LevelInfo, "NF_LXC_IN_SAFE_LBL", nil, "NF_LXC_IN_SAFE_DESC", []interface{}{dpt})
 		}
-		return localizedVerdict(isRu, LevelInfo,
-			"Обычное входящее соединение",
-			fmt.Sprintf("Входящее соединение на порт %d", dpt),
-			"Normal Inbound Connection",
-			fmt.Sprintf("Inbound connection on port %d", dpt),
-		)
+		return verdict(loc, LevelInfo, "NF_LXC_IN_NORMAL_LBL", nil, "NF_LXC_IN_NORMAL_DESC", []interface{}{dpt})
 	}
 
 	if event.Direction == "OUT" {
 		if containsInt(policy.LXCWhitelistVMIDs, vmid) {
-			return localizedVerdict(isRu, LevelInfo,
-				"Доверенный исходящий трафик LXC",
-				fmt.Sprintf("Легитимная исходящая активность доверенного контейнера %d на порт %d", vmid, dpt),
-				"Trusted LXC Outbound Traffic",
-				fmt.Sprintf("Legitimate outbound activity of whitelisted container %d to port %d", vmid, dpt),
-			)
+			return verdict(loc, LevelInfo, "NF_LXC_TRUSTED_OUT_LBL", nil, "NF_LXC_TRUSTED_OUT_DESC", []interface{}{vmid, dpt})
 		}
 		if isSensitive {
-			return localizedVerdict(isRu, LevelWarning,
-				fmt.Sprintf("⚠️ Исходящий SSH/DB запрос на :%d", dpt),
-				fmt.Sprintf("Внимание: Контейнер инициировал исходящее соединение на чувствительный порт %d", dpt),
-				fmt.Sprintf("⚠️ Outbound SSH/DB query to :%d", dpt),
-				fmt.Sprintf("Warning: Container initiated outbound connection to sensitive port %d", dpt),
-			)
+			return verdict(loc, LevelWarning, "NF_LXC_OUT_SENS_LBL", []interface{}{dpt}, "NF_LXC_OUT_SENS_DESC", []interface{}{dpt})
 		}
 		if isWhitelisted || dpt == 80 || dpt == 443 || dpt == 53 || dpt == 123 {
-			return localizedVerdict(isRu, LevelInfo,
-				"Безопасный веб-трафик (OUT)",
-				fmt.Sprintf("Запрос во внешнюю сеть на стандартный порт %d", dpt),
-				"Safe Web Traffic (OUT)",
-				fmt.Sprintf("Query to external network on standard port %d", dpt),
-			)
+			return verdict(loc, LevelInfo, "NF_LXC_OUT_SAFE_LBL", nil, "NF_LXC_OUT_SAFE_DESC", []interface{}{dpt})
 		}
 		if !isDstPrivate {
-			return localizedVerdict(isRu, LevelWarning,
-				fmt.Sprintf("⚠️ Нетипичный исходящий порт :%d", dpt),
-				fmt.Sprintf("ПОДОЗРИТЕЛЬНО: Исходящее соединение на неразрешенный внешний порт %d (возможный backdoor!)", dpt),
-				fmt.Sprintf("⚠️ Unusual Outbound Port :%d", dpt),
-				fmt.Sprintf("SUSPICIOUS: Outbound connection to unallowed external port %d (possible backdoor!)", dpt),
-			)
+			return verdict(loc, LevelWarning, "NF_LXC_OUT_UNUSUAL_LBL", []interface{}{dpt}, "NF_LXC_OUT_UNUSUAL_DESC", []interface{}{dpt})
 		}
-		return localizedVerdict(isRu, LevelInfo,
-			"Исходящее локальное соединение",
-			fmt.Sprintf("Исходящий запрос в локальной сети на порт %d", dpt),
-			"Outbound Local Connection",
-			fmt.Sprintf("Outbound local subnet query on port %d", dpt),
-		)
+		return verdict(loc, LevelInfo, "NF_LXC_OUT_LOCAL_LBL", nil, "NF_LXC_OUT_LOCAL_DESC", []interface{}{dpt})
 	}
 
-	return localizedVerdict(isRu, LevelInfo, "Неизвестная активность", "Не удалось классифицировать сетевую активность", "Unknown Activity", "Failed to classify network activity")
+	return verdict(loc, LevelInfo, "NF_UNKNOWN_LBL", nil, "NF_UNKNOWN_DESC", nil)
 }

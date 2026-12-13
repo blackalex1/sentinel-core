@@ -80,3 +80,37 @@ func parseShadowTLS(raw string) (*ast.ServerProfile, error) {
 	profile.Normalize()
 	return profile, nil
 }
+
+func generateShadowTLS(p *ast.ServerProfile) (string, error) {
+	q := url.Values{}
+	sni := p.ShadowTLSSNI
+	if sni == "" {
+		sni = p.SNI
+	}
+	if sni != "" {
+		q.Set("sni", sni)
+	}
+	v := p.ShadowTLSVersion
+	if v <= 0 {
+		v = 3
+	}
+	q.Set("v", strconv.Itoa(v))
+
+	password := p.ShadowTLSPassword
+	if password == "" {
+		password = p.Password
+	}
+	queryStr := q.Encode()
+	authPrefix := ""
+	if password != "" {
+		authPrefix = url.User(password).String() + "@"
+	}
+	uri := fmt.Sprintf("shadowtls://%s%s", authPrefix, formatHostPort(p.Address, p.Port))
+	if queryStr != "" {
+		uri += "?" + queryStr
+	}
+	if p.Name != "" {
+		uri += "#" + url.PathEscape(p.Name)
+	}
+	return uri, nil
+}

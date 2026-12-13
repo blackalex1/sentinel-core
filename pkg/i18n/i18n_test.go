@@ -1,6 +1,8 @@
 package i18n
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -149,5 +151,95 @@ func TestDictionaries_AliasesAndHelpers(t *testing.T) {
 	keys := GetAllKeys()
 	if len(keys) != len(ruTranslations) {
 		t.Errorf("GetAllKeys() expected %d keys, got %d", len(ruTranslations), len(keys))
+	}
+}
+
+func TestResolveLocaleFromEnv(t *testing.T) {
+	t.Setenv("SENTINEL_LANGUAGE", "")
+	t.Setenv("SENTINEL_LANG", "")
+	t.Setenv("PANEL_LANG", "")
+	t.Setenv("BOT_LANGUAGE", "")
+	if got := ResolveLocaleFromEnv(); got != "" {
+		t.Fatalf("expected empty locale when unset, got %q", got)
+	}
+
+	t.Setenv("BOT_LANGUAGE", "en")
+	if got := ResolveLocaleFromEnv(); got != "en" {
+		t.Errorf("expected BOT_LANGUAGE fallback 'en', got %q", got)
+	}
+
+	t.Setenv("PANEL_LANG", "ru")
+	if got := ResolveLocaleFromEnv(); got != "ru" {
+		t.Errorf("expected PANEL_LANG 'ru' over BOT_LANGUAGE, got %q", got)
+	}
+
+	t.Setenv("SENTINEL_LANG", "en_US")
+	if got := ResolveLocaleFromEnv(); got != "en_US" {
+		t.Errorf("expected SENTINEL_LANG 'en_US' over PANEL_LANG, got %q", got)
+	}
+
+	t.Setenv("SENTINEL_LANGUAGE", "en")
+	if got := ResolveLocaleFromEnv(); got != "en" {
+		t.Errorf("expected SENTINEL_LANGUAGE 'en' highest priority, got %q", got)
+	}
+}
+
+func TestResolveDefaultLocalesDir_AndLoadPanelBundle(t *testing.T) {
+	origLocale := GetLocale()
+	defer func() {
+		localeMutex.Lock()
+		translations = map[Locale]map[string]string{
+			LocaleRU: {},
+			LocaleEN: {},
+		}
+		localeMutex.Unlock()
+		_ = loadEmbeddedLocales()
+		SetLocale(origLocale)
+	}()
+
+	tmpDir := t.TempDir()
+	locDir := filepath.Join(tmpDir, "locales")
+	if err := os.MkdirAll(locDir, 0o755); err != nil {
+		t.Fatalf("mkdir locales: %v", err)
+	}
+
+	ruBundle := `{"nav": {"dash": "Панель"}, "core": {"HEALTH_CHECK_PASSED": "Панель RU OK"}}`
+	enBundle := `{"nav": {"dash": "Dashboard"}, "core": {"HEALTH_CHECK_PASSED": "Panel EN OK"}}`
+	if err := os.WriteFile(filepath.Join(locDir, "ru.json"), []byte(ruBundle), 0o600); err != nil {
+		t.Fatalf("write ru.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(locDir, "en.json"), []byte(enBundle), 0o600); err != nil {
+		t.Fatalf("write en.json: %v", err)
+	}
+
+	// Explicit SENTINEL_LOCALES_DIR takes precedence
+	t.Setenv("SENTINEL_LOCALES_DIR", locDir)
+	if got := ResolveDefaultLocalesDir(); got != locDir {
+		t.Errorf("expected SENTINEL_LOCALES_DIR=%q, got %q", locDir, got)
+	}
+
+	// Empty env + cwd ./locales discovery
+	t.Setenv("SENTINEL_LOCALES_DIR", "")
+	t.Chdir(tmpDir)
+	gotDir := ResolveDefaultLocalesDir()
+	if gotDir == "" {
+		t.Errorf("expected non-empty locales dir resolved from cwd")
+	}
+
+	if err := LoadLocalesDir(locDir); err != nil {
+		t.Fatalf("LoadLocalesDir failed: %v", err)
+	}
+
+	SetLocale(LocaleEN)
+	if got := TGlobal("HEALTH_CHECK_PASSED"); got != "Panel EN OK" {
+		t.Errorf("expected panel bundle override 'Panel EN OK', got %q", got)
+	}
+	SetLocale(LocaleRU)
+	if got := TGlobal("HEALTH_CHECK_PASSED"); got != "Панель RU OK" {
+		t.Errorf("expected panel bundle override 'Панель RU OK', got %q", got)
+	}
+	// Non-core sections like 'nav' must not pollute core keys
+	if got := T(LocaleEN, "dash"); got != "dash" {
+		t.Errorf("expected non-core key 'dash' not loaded into core dict, got %q", got)
 	}
 }

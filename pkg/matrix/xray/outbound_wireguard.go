@@ -3,7 +3,9 @@ package xray
 import (
 	"github.com/blackalex1/sentinel-core/pkg/ast"
 	"github.com/blackalex1/sentinel-core/pkg/i18n"
-	"github.com/blackalex1/sentinel-core/pkg/matrix/fields"
+	"github.com/blackalex1/sentinel-core/pkg/matrix/fields/common"
+	sbfields "github.com/blackalex1/sentinel-core/pkg/matrix/fields/singbox"
+	xrfields "github.com/blackalex1/sentinel-core/pkg/matrix/fields/xray"
 	"github.com/blackalex1/sentinel-core/pkg/matrix/types"
 )
 
@@ -16,7 +18,7 @@ func GetOutboundWireGuardCapability(lang string) types.ProtocolCapability {
 		Description:      i18n.T(loc, "UI_OUTBOUND_WG_DESC"),
 		DefaultPort:      51820,
 		SupportedEngines: []string{"xray-core", "sing-box"},
-		Tabs:             []string{"basic", "fallbacks"},
+		Tabs:             []string{"basic", "fallbacks", "xray_advanced", "singbox_advanced"},
 		TabDefinitions: []types.TabDefinition{
 			{
 				ID:    "basic",
@@ -75,12 +77,20 @@ func GetOutboundWireGuardCapability(lang string) types.ProtocolCapability {
 								GridColumn:  "col-6",
 							},
 							{
+								ID:          "ob-preshared-key",
+								TargetField: "preSharedKey",
+								Type:        "password",
+								Label:       i18n.T(loc, "UI_FIELD_PRESHARED_KEY"),
+								Placeholder: "Pre-Shared Key (optional)",
+								GridColumn:  "col-6",
+							},
+							{
 								ID:          "ob-local-address",
 								TargetField: "localAddress",
 								Type:        "text",
 								Label:       i18n.T(loc, "UI_FIELD_LOCAL_ADDRESS"),
 								Placeholder: "10.0.0.2/32, fd00::2/128",
-								GridColumn:  "col-6",
+								GridColumn:  "col-12",
 							},
 							{
 								ID:          "ob-mtu",
@@ -98,11 +108,31 @@ func GetOutboundWireGuardCapability(lang string) types.ProtocolCapability {
 								Placeholder: "0,0,0",
 								GridColumn:  "col-3",
 							},
+							{
+								ID:               "ob-wg-workers",
+								TargetField:      "workers",
+								Type:             "number",
+								Label:            i18n.T(loc, "UI_FIELD_WG_WORKERS"),
+								Placeholder:      "4",
+								SupportedEngines: []string{"sing-box"},
+								GridColumn:       "col-3",
+							},
+							{
+								ID:               "ob-wg-system",
+								TargetField:      "system",
+								Type:             "checkbox",
+								Label:            i18n.T(loc, "UI_FIELD_WG_SYSTEM"),
+								Default:          false,
+								SupportedEngines: []string{"sing-box"},
+								GridColumn:       "col-3",
+							},
 						},
 					},
 				},
 			},
-			fields.BuildOutboundFallbackTab(lang),
+			common.BuildOutboundFallbackTab(lang),
+			xrfields.BuildOutboundAdvancedTab(lang),
+			sbfields.BuildOutboundAdvancedTab(lang, false),
 		},
 	}
 }

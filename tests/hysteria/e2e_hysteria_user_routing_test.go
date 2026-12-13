@@ -302,6 +302,14 @@ func TestE2E_RealHysteria2_PerClientRouting_BlockGoogleForSingleUser(t *testing.
 		time.Sleep(300 * time.Millisecond)
 	}
 	if err2 != nil {
+		// Check whether direct external connectivity to google.com is unavailable (e.g. offline CI/sandbox)
+		directProbeClient := &http.Client{Timeout: 3 * time.Second}
+		if directResp, directErr := directProbeClient.Get("http://www.google.com"); directErr != nil {
+			t.Skipf("skipping external google.com routing assertion in offline environment (direct=%v, proxy=%v)", directErr, err2)
+			return
+		} else {
+			directResp.Body.Close()
+		}
 		t.Fatalf("EXPECTED SUCCESS for Client 2 on google.com, but got error: %v\nClient2 Logs:\n%s\nServer Logs:\n%s", err2, client2LogBuf.String(), serverLogBuf.String())
 	}
 	defer resp2.Body.Close()

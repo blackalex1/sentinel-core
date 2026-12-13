@@ -12,8 +12,10 @@ import (
 func parseWireGuard(raw string) (*ast.ServerProfile, error) {
 	cleanURI, fragment := extractFragmentAndClean(raw)
 	clean := cleanURI
-	if strings.HasPrefix(clean, "wg://") {
-		clean = "wireguard://" + strings.TrimPrefix(clean, "wg://")
+	if len(clean) >= 5 && strings.EqualFold(clean[:5], "wg://") {
+		clean = "wireguard://" + clean[5:]
+	} else if len(clean) >= 12 && strings.EqualFold(clean[:12], "wireguard://") {
+		clean = "wireguard://" + clean[12:]
 	}
 	u, err := url.Parse(clean)
 	if err != nil {
@@ -107,4 +109,36 @@ func parseWireGuard(raw string) (*ast.ServerProfile, error) {
 	}
 	profile.Normalize()
 	return profile, nil
+}
+
+func generateWireGuard(p *ast.ServerProfile) (string, error) {
+	q := url.Values{}
+	if p.PeerPublicKey != "" {
+		q.Set("publickey", p.PeerPublicKey)
+	}
+	if p.PreSharedKey != "" {
+		q.Set("presharedkey", p.PreSharedKey)
+	}
+	if len(p.LocalAddress) > 0 {
+		q.Set("ip", strings.Join(p.LocalAddress, ","))
+	}
+	if p.MTU > 0 {
+		q.Set("mtu", strconv.Itoa(p.MTU))
+	}
+	if len(p.ReservedBytes) > 0 {
+		var strVals []string
+		for _, b := range p.ReservedBytes {
+			strVals = append(strVals, strconv.Itoa(b))
+		}
+		q.Set("reserved", strings.Join(strVals, ","))
+	}
+	queryStr := q.Encode()
+	uri := fmt.Sprintf("wireguard://%s@%s", url.User(p.PrivateKey).String(), formatHostPort(p.Address, p.Port))
+	if queryStr != "" {
+		uri += "?" + queryStr
+	}
+	if p.Name != "" {
+		uri += "#" + url.PathEscape(p.Name)
+	}
+	return uri, nil
 }

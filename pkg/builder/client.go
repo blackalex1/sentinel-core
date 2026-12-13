@@ -3,9 +3,11 @@ package builder
 import (
 	"fmt"
 	"github.com/blackalex1/sentinel-core/pkg/ast"
-	"github.com/blackalex1/sentinel-core/pkg/compiler/hysteria"
+	hyclient "github.com/blackalex1/sentinel-core/pkg/compiler/hysteria/client"
 	"github.com/blackalex1/sentinel-core/pkg/compiler/singbox"
+	"github.com/blackalex1/sentinel-core/pkg/compiler/wireguard"
 	"github.com/blackalex1/sentinel-core/pkg/compiler/xray"
+	xroutbounds "github.com/blackalex1/sentinel-core/pkg/compiler/xray/outbounds"
 	"github.com/blackalex1/sentinel-core/pkg/events"
 	"github.com/blackalex1/sentinel-core/pkg/i18n"
 	"github.com/blackalex1/sentinel-core/pkg/matrix"
@@ -68,10 +70,28 @@ func BuildClientConfig(spec *ast.ConfigSpec) (*BuildResult, error) {
 				Action:  "AUTO_SWITCH_TO_SINGBOX",
 			})
 		}
+	} else if targetCore == ast.CoreWireGuard && len(spec.ChainNodes) >= 2 {
+		if spec.StrictMode {
+			return nil, fmt.Errorf("wireguard core does not support multi-hop ChainNodes in strict mode")
+		}
+		// Auto-switch to Sing-box which natively supports WireGuard endpoints with detour chains
+		targetCore = ast.CoreSingBox
+		warnings = append(warnings, matrix.NegotiationWarning{
+			Feature: matrix.FeatureRouting,
+			Message: "Native WireGuard does not support multi-hop ChainNodes; automatically switched to Sing-box",
+			Action:  "AUTO_SWITCH_TO_SINGBOX",
+		})
 	}
 
 	// Inject active Zero Trust quarantined entities into routing table for cores supporting routing
+	// (copy spec & spec.Routing so caller data is never mutated across calls).
+	compileSpec := *spec
 	if (targetCore == ast.CoreSingBox || targetCore == ast.CoreXray) && spec.Routing != nil {
+		routingCopy := *spec.Routing
+		rulesCopy := make([]ast.RoutingRule, len(spec.Routing.Rules))
+		copy(rulesCopy, spec.Routing.Rules)
+		routingCopy.Rules = rulesCopy
+
 		blockedEntities := security.GetDefaultSecurityEngine().GetBlockedEntities()
 		if len(blockedEntities) > 0 {
 			var procNames []string
@@ -85,9 +105,10 @@ func BuildClientConfig(spec *ast.ConfigSpec) (*BuildResult, error) {
 					Action:       ast.ActionBlock,
 					ProcessNames: procNames,
 				}
-				spec.Routing.Rules = append([]ast.RoutingRule{quarantineRule}, spec.Routing.Rules...)
+				routingCopy.Rules = append([]ast.RoutingRule{quarantineRule}, routingCopy.Rules...)
 			}
 		}
+		compileSpec.Routing = &routingCopy
 	}
 
 	var subWarnings []matrix.NegotiationWarning
@@ -95,13 +116,15 @@ func BuildClientConfig(spec *ast.ConfigSpec) (*BuildResult, error) {
 	switch targetCore {
 	case ast.CoreSingBox:
 		c := singbox.NewCompiler()
-		jsonConfig, subWarnings, err = c.Compile(spec)
+		jsonConfig, subWarnings, err = c.Compile(&compileSpec)
 	case ast.CoreXray:
 		c := xray.NewCompiler()
-		jsonConfig, subWarnings, err = c.Compile(spec)
+		jsonConfig, subWarnings, err = c.Compile(&compileSpec)
 	case ast.CoreHysteria2:
-		c := hysteria.NewCompiler()
-		jsonConfig, subWarnings, err = c.Compile(spec)
+		c := hyclient.NewCompiler()
+		jsonConfig, subWarnings, err = c.Compile(&compileSpec)
+	case ast.CoreWireGuard:
+		jsonConfig, err = wireguard.BuildWireGuardConf(compileSpec.ServerNode)
 	default:
 		return nil, fmt.Errorf("unsupported target core: %s", targetCore)
 	}
@@ -167,6 +190,71 @@ func BuildFailoverClientConfig(profiles []*ast.ServerProfile, targetCore ast.Tar
 	primaryCopy.HealthCheckURL = healthCheckURL
 	primaryCopy.HealthCheckInterval = 15
 	primaryCopy.FallbackStrategy = "priority"
+
+	if targetCore == ast.CoreXray {
+		if len(profiles) > 1 {
+			backupTags := make([]string, 0, len(profiles)-1)
+			rawOutbounds := make([]map[string]interface{}, 0, len(profiles))
+			var primarySettings map[string]interface{}
+
+			for i, prof := range profiles {
+				if prof == nil {
+					continue
+				}
+				tag := fmt.Sprintf("failover-backup-%d", i)
+				if primarySettings == nil {
+					tag = "failover-proxy"
+				} else {
+					backupTags = append(backupTags, tag)
+				}
+				ob, obErr := xroutbounds.BuildWithTag(tag, prof)
+				if obErr != nil {
+					return nil, fmt.Errorf("failed to build Xray failover outbound %d: %w", i, obErr)
+				}
+				if tag == "failover-proxy" {
+					settingsMap, _ := ob["settings"].(map[string]interface{})
+					if settingsMap == nil {
+						settingsMap = make(map[string]interface{})
+					}
+					settingsCopy := make(map[string]interface{}, len(settingsMap)+4)
+					for k, v := range settingsMap {
+						settingsCopy[k] = v
+					}
+					settingsCopy["health_check_url"] = healthCheckURL
+					settingsCopy["health_check_interval"] = 15
+					settingsCopy["fallback_strategy"] = "priority"
+					ob["settings"] = settingsCopy
+					primarySettings = settingsCopy
+				}
+				rawOutbounds = append(rawOutbounds, ob)
+			}
+			if primarySettings != nil && len(backupTags) > 0 {
+				primarySettings["backup_outbounds"] = backupTags
+			}
+
+			spec := &ast.ConfigSpec{
+				TargetCore: targetCore,
+				LogLevel:   "info",
+				ClientInbound: &ast.ClientInboundSpec{
+					Mode:          ast.InboundModeSystemProxy,
+					SocksPort:     socksPort,
+					HTTPPort:      httpPort,
+					ListenAddress: "127.0.0.1",
+				},
+				Routing: &ast.RoutingSpec{
+					DefaultAction: ast.ActionProxy,
+					Outbounds:     rawOutbounds,
+					Rules: []ast.RoutingRule{
+						{
+							Action:      ast.ActionProxy,
+							OutboundTag: "failover-proxy",
+						},
+					},
+				},
+			}
+			return BuildClientConfig(spec)
+		}
+	}
 
 	if len(profiles) > 1 {
 		primaryCopy.BackupProfiles = profiles[1:]

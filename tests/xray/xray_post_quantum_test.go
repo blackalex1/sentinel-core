@@ -169,12 +169,16 @@ func TestXray_PostQuantum_DynamicKeyGeneration_And_LiveValidation(t *testing.T) 
 		t.Fatalf("crypto.GenerateX25519KeyPair failed: %v", err)
 	}
 
+	randUID, err := crypto.GenerateRandomUUID()
+	if err != nil {
+		t.Fatalf("crypto.GenerateRandomUUID failed: %v", err)
+	}
 	// Construct dynamic client profile
 	clientNode := &ast.ServerProfile{
 		Protocol:    ast.ProtoVLESS,
 		Address:     "198.51.100.77",
 		Port:        443,
-		UUID:        crypto.GenerateRandomUUID(),
+		UUID:        randUID,
 		Transport:   "tcp",
 		Security:    "reality",
 		PublicKey:   realityKeys.PublicKey,

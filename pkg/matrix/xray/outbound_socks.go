@@ -2,7 +2,9 @@ package xray
 
 import (
 	"github.com/blackalex1/sentinel-core/pkg/i18n"
-	"github.com/blackalex1/sentinel-core/pkg/matrix/fields"
+	"github.com/blackalex1/sentinel-core/pkg/matrix/fields/common"
+	sbfields "github.com/blackalex1/sentinel-core/pkg/matrix/fields/singbox"
+	xrfields "github.com/blackalex1/sentinel-core/pkg/matrix/fields/xray"
 	"github.com/blackalex1/sentinel-core/pkg/matrix/types"
 )
 
@@ -15,7 +17,7 @@ func GetOutboundSocksCapability(lang string) types.ProtocolCapability {
 		Description:      i18n.T(loc, "UI_OUTBOUND_SOCKS_DESC"),
 		DefaultPort:      1080,
 		SupportedEngines: []string{"xray-core", "sing-box"},
-		Tabs:             []string{"basic", "fallbacks"},
+		Tabs:             []string{"basic", "fallbacks", "xray_advanced", "singbox_advanced"},
 		TabDefinitions: []types.TabDefinition{
 			{
 				ID:    "basic",
@@ -73,11 +75,31 @@ func GetOutboundSocksCapability(lang string) types.ProtocolCapability {
 								Placeholder: "pass (optional)",
 								GridColumn:  "col-6",
 							},
+							{
+								ID:               "ob-user-level",
+								TargetField:      "userLevel",
+								Type:             "number",
+								Label:            i18n.T(loc, "UI_FIELD_USER_LEVEL"),
+								Default:          0,
+								SupportedEngines: []string{"xray-core"},
+								GridColumn:       "col-6",
+							},
+							{
+								ID:               "ob-sb-udp-over-tcp",
+								TargetField:      "udpOverTcp",
+								Type:             "checkbox",
+								Label:            i18n.T(loc, "UI_FIELD_SB_UDP_OVER_TCP"),
+								Default:          false,
+								SupportedEngines: []string{"sing-box"},
+								GridColumn:       "col-6",
+							},
 						},
 					},
 				},
 			},
-			fields.BuildOutboundFallbackTab(lang),
+			common.BuildOutboundFallbackTab(lang),
+			xrfields.BuildOutboundAdvancedTab(lang),
+			sbfields.BuildOutboundAdvancedTab(lang, false),
 		},
 	}
 }

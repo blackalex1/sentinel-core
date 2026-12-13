@@ -3,7 +3,9 @@ package xray
 import (
 	"github.com/blackalex1/sentinel-core/pkg/ast"
 	"github.com/blackalex1/sentinel-core/pkg/i18n"
-	"github.com/blackalex1/sentinel-core/pkg/matrix/fields"
+	"github.com/blackalex1/sentinel-core/pkg/matrix/fields/common"
+	sbfields "github.com/blackalex1/sentinel-core/pkg/matrix/fields/singbox"
+	xrfields "github.com/blackalex1/sentinel-core/pkg/matrix/fields/xray"
 	"github.com/blackalex1/sentinel-core/pkg/matrix/types"
 )
 
@@ -25,7 +27,7 @@ func GetOutboundShadowsocksCapability(lang string) types.ProtocolCapability {
 			"chacha20-ietf-poly1305",
 			"xchacha20-ietf-poly1305",
 		},
-		Tabs: []string{"basic", "fallbacks"},
+		Tabs: []string{"basic", "fallbacks", "xray_advanced", "singbox_advanced"},
 		TabDefinitions: []types.TabDefinition{
 			{
 				ID:    "basic",
@@ -92,11 +94,63 @@ func GetOutboundShadowsocksCapability(lang string) types.ProtocolCapability {
 								Placeholder: "Base64 Key or Password",
 								GridColumn:  "col-6",
 							},
+							{
+								ID:               "ob-ss-network",
+								TargetField:      "network",
+								Type:             "select",
+								Label:            "Network (TCP/UDP)",
+								Default:          "tcp,udp",
+								SupportedEngines: []string{"xray-core", "sing-box"},
+								Options: []types.SelectOption{
+									{Value: "tcp,udp", Label: "TCP + UDP"},
+									{Value: "tcp", Label: "TCP"},
+									{Value: "udp", Label: "UDP"},
+								},
+								GridColumn: "col-6",
+							},
+							{
+								ID:               "ob-ss-iv-check",
+								TargetField:      "ivCheck",
+								Type:             "checkbox",
+								Label:            "IV Replay Check",
+								Default:          false,
+								SupportedEngines: []string{"xray-core"},
+								GridColumn:       "col-6",
+							},
+							{
+								ID:               "ob-ss-udp-over-tcp",
+								TargetField:      "udpOverTcp",
+								Type:             "checkbox",
+								Label:            i18n.T(loc, "UI_FIELD_SB_UDP_OVER_TCP"),
+								Default:          false,
+								SupportedEngines: []string{"sing-box"},
+								GridColumn:       "col-4",
+							},
+							{
+								ID:               "ob-ss-plugin",
+								TargetField:      "plugin",
+								Type:             "text",
+								Label:            i18n.T(loc, "UI_FIELD_SS_PLUGIN"),
+								Placeholder:      "obfs-local",
+								SupportedEngines: []string{"sing-box"},
+								GridColumn:       "col-4",
+							},
+							{
+								ID:               "ob-ss-plugin-opts",
+								TargetField:      "pluginOpts",
+								Type:             "text",
+								Label:            i18n.T(loc, "UI_FIELD_SS_PLUGIN_OPTS"),
+								Placeholder:      "obfs=http",
+								SupportedEngines: []string{"sing-box"},
+								GridColumn:       "col-4",
+							},
 						},
 					},
 				},
 			},
-			fields.BuildOutboundFallbackTab(lang),
+			common.BuildOutboundFallbackTab(lang),
+			xrfields.BuildOutboundAdvancedTab(lang),
+			sbfields.BuildOutboundAdvancedTab(lang, true),
 		},
 	}
 }

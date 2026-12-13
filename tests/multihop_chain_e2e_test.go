@@ -103,14 +103,14 @@ func TestE2E_SingBox_2HopChain_Hy2_To_VLESS(t *testing.T) {
 		t.Errorf("expected route.final to be %s, got: %v", ob2Tag, route["final"])
 	}
 
-	// Proxy rule for openai.com must route to Exit node
+	// Proxy rule for openai.com must route to Exit node (domain: -> domain_suffix)
 	rules, _ := route["rules"].([]interface{})
 	var proxyRuleTarget string
 	for _, r := range rules {
 		rMap, _ := r.(map[string]interface{})
-		if dList, ok := rMap["domain"].([]interface{}); ok {
+		if dList, ok := rMap["domain_suffix"].([]interface{}); ok {
 			for _, d := range dList {
-				if d == "openai.com" || d == "domain:openai.com" {
+				if d == "openai.com" {
 					proxyRuleTarget, _ = rMap["outbound"].(string)
 				}
 			}
@@ -259,8 +259,8 @@ func TestE2E_BuildClientConfig_AutoSwitch_Hysteria2_To_SingBox_OnChain(t *testin
 	}
 }
 
-// 4. Xray: 2-Hop Chain with VLESS Reality + Vision on Entry and stripping on Inner Hops
-func TestE2E_Xray_2HopChain_Reality_With_Inner_Vision_Stripped(t *testing.T) {
+// 4. Xray: 2-Hop Chain with VLESS Reality + Vision preserves Vision flow on both entry and exit hops
+func TestE2E_Xray_2HopChain_Reality_PreservesInnerVision(t *testing.T) {
 	c := xray.NewCompiler()
 	spec := &ast.ConfigSpec{
 		TargetCore: ast.CoreXray,
@@ -282,7 +282,7 @@ func TestE2E_Xray_2HopChain_Reality_With_Inner_Vision_Stripped(t *testing.T) {
 				Address:     "203.0.113.5",
 				Port:        443,
 				UUID:        "e0000000-0000-0000-0000-000000000002",
-				Flow:        "xtls-rprx-vision", // Should be stripped on inner hop!
+				Flow:        "xtls-rprx-vision", // Must be kept so Vision-enforcing exit server accepts handshake
 				Security:    ast.SecurityReality,
 				PublicKey:   "exitrealitypubkey",
 				ShortID:     "5678",
@@ -333,12 +333,12 @@ func TestE2E_Xray_2HopChain_Reality_With_Inner_Vision_Stripped(t *testing.T) {
 		t.Errorf("entry node must keep flow xtls-rprx-vision, got: %v", entryUsers["flow"])
 	}
 
-	// 2. Exit node must have xtls-rprx-vision STRIPPED (must be empty)
+	// 2. Exit node must PRESERVE xtls-rprx-vision so Vision-enforced Reality servers succeed
 	exitSettings := exitOb["settings"].(map[string]interface{})
 	exitVnext := exitSettings["vnext"].([]interface{})[0].(map[string]interface{})
 	exitUsers := exitVnext["users"].([]interface{})[0].(map[string]interface{})
-	if flow, ok := exitUsers["flow"]; ok && flow != "" {
-		t.Errorf("exit node in proxy chain must have flow stripped, got: %v", flow)
+	if flow, _ := exitUsers["flow"].(string); flow != "xtls-rprx-vision" {
+		t.Errorf("exit node in proxy chain must preserve flow xtls-rprx-vision, got: %v", flow)
 	}
 
 	// 3. Exit node must have streamSettings.sockopt.dialerProxy pointing to Entry node

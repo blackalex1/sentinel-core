@@ -99,7 +99,12 @@ func TestConfigurationSchema_StrictValidation(t *testing.T) {
 				t.Errorf("[%s] hysteria2 tabs must NOT include '%s' tab. Got: %+v", lang, tab, hy2.Tabs)
 			}
 		}
-		// Hysteria 2 tab definitions check
+		// Hysteria 2 tab definitions check: verify decoupled obfs + masquerade (no legacy mode)
+		hasObfsType := false
+		hasMasqType := false
+		hasMasqStatusCode := false
+		hasAcme := false
+		hasEch := false
 		for _, tabDef := range hy2.TabDefinitions {
 			if tabDef.ID == "protocol" || tabDef.ID == "security" {
 				t.Errorf("[%s] hysteria2 TabDefinitions must NOT include '%s' tab", lang, tabDef.ID)
@@ -109,8 +114,26 @@ func TestConfigurationSchema_StrictValidation(t *testing.T) {
 					if strings.Contains(f.TargetField, "realitySettings") || strings.Contains(f.TargetField, "decryption") {
 						t.Errorf("[%s] hysteria2 field '%s' (target: %s) is invalid for Hysteria 2", lang, f.ID, f.TargetField)
 					}
+					switch f.TargetField {
+					case "streamSettings.hysteria.mode":
+						t.Errorf("[%s] hysteria2 must NOT retain mutual-exclusion streamSettings.hysteria.mode", lang)
+					case "streamSettings.hysteria.obfsType":
+						hasObfsType = true
+					case "streamSettings.hysteria.masqType":
+						hasMasqType = true
+					case "streamSettings.hysteria.masqStatusCode":
+						hasMasqStatusCode = true
+					case "streamSettings.hysteria.acmeDomains":
+						hasAcme = true
+					case "streamSettings.hysteria.echKeyPath":
+						hasEch = true
+					}
 				}
 			}
+		}
+		if !hasObfsType || !hasMasqType || !hasMasqStatusCode || !hasAcme || !hasEch {
+			t.Errorf("[%s] missing decoupled v2.14 hysteria fields: obfs=%v masq=%v statusCode=%v acme=%v ech=%v",
+				lang, hasObfsType, hasMasqType, hasMasqStatusCode, hasAcme, hasEch)
 		}
 
 		// ==================== VLESS ====================
@@ -346,7 +369,7 @@ func TestStrictEngineIsolationAndCapabilities(t *testing.T) {
 					checkSingleEngineMention(t, lang+"/"+sec.name+"/"+proto+"/tab:"+tab.ID, tab.Title, tab.SupportedEngines, protoEngines)
 
 					if sec.name == "inbound" && proto == "hysteria2" && tab.ID == "sniffing" {
-						assertExactEngines(t, lang+"/inbound/hysteria2/tab:sniffing", tab.SupportedEngines, []string{"sing-box"})
+						assertExactEngines(t, lang+"/inbound/hysteria2/tab:sniffing", tab.SupportedEngines, []string{"hysteria2", "sing-box"})
 					}
 
 					for _, grp := range tab.Groups {
@@ -372,7 +395,7 @@ func TestStrictEngineIsolationAndCapabilities(t *testing.T) {
 								"multiMode", "streamSettings.grpcSettings.multiMode",
 								"headerType", "encryption", "settings.encryption",
 								"decryption", "settings.decryption", "streamSettings.vlessDecryption",
-								"fallbacks", "settings.fallbacks.0.dest", "settings.fallbacks.0.path", "settings.fallbacks.0.xver", "settings.fallbacks.0.alpn":
+								"fallbacks", "settings.fallbacks", "settings.fallbacks.0.dest", "settings.fallbacks.0.path", "settings.fallbacks.0.xver", "settings.fallbacks.0.alpn":
 								assertExactEngines(t, ctx, fieldEngines, []string{"xray-core"})
 							}
 
@@ -405,6 +428,45 @@ func TestStrictEngineIsolationAndCapabilities(t *testing.T) {
 						}
 					}
 				}
+			}
+		}
+	}
+}
+
+func TestSchema_XrayPinnedPeerCertSha256(t *testing.T) {
+	for _, lang := range []string{"ru", "en"} {
+		schema := GetConfigurationSchema(lang)
+		for _, proto := range []string{ast.ProtoVLESS, ast.ProtoTrojan, ast.ProtoVMess, ast.ProtoHysteria2} {
+			capDef, ok := schema.OutboundProtocols[proto]
+			if !ok {
+				t.Fatalf("[%s] missing outbound protocol %s", lang, proto)
+			}
+			var foundPin, foundInsecure bool
+			for _, tab := range capDef.TabDefinitions {
+				for _, grp := range tab.Groups {
+					for _, f := range grp.Fields {
+						switch f.ID {
+						case "ob-pin-sha256":
+							foundPin = true
+							if f.TargetField != "pinnedPeerCertSha256" {
+								t.Errorf("[%s/%s] unexpected ob-pin-sha256 TargetField: %s", lang, proto, f.TargetField)
+							}
+							wantEngines := []string{"xray-core"}
+							if proto == ast.ProtoHysteria2 {
+								wantEngines = []string{"xray-core", "hysteria2"}
+							}
+							assertExactEngines(t, lang+"/"+proto+"/ob-pin-sha256", f.SupportedEngines, wantEngines)
+						case "ob-insecure":
+							foundInsecure = true
+							if sliceContains(f.SupportedEngines, "xray-core") || len(f.SupportedEngines) == 0 {
+								t.Errorf("[%s/%s] ob-insecure must exclude xray-core, got %v", lang, proto, f.SupportedEngines)
+							}
+						}
+					}
+				}
+			}
+			if !foundPin || !foundInsecure {
+				t.Errorf("[%s/%s] expected both ob-pin-sha256 (%v) and ob-insecure (%v)", lang, proto, foundPin, foundInsecure)
 			}
 		}
 	}

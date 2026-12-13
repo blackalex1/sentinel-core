@@ -6,6 +6,7 @@ package main
 import "C"
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/blackalex1/sentinel-core/pkg/supervisor"
 )
@@ -47,4 +48,41 @@ func SentinelKickClient(clientEmail *C.char) *C.char {
 		return C.CString(string(errResp))
 	}
 	return C.CString(`{"success": true}`)
+}
+
+//export SentinelGetUnifiedTrafficDeltas
+func SentinelGetUnifiedTrafficDeltas() *C.char {
+	ctrl := supervisor.GetController()
+	res, err := ctrl.GetUnifiedTrafficDeltas()
+	if err != nil && res == nil {
+		return marshalErrorC(err.Error())
+	}
+	return marshalJSONC(res)
+}
+
+//export SentinelResetTrafficBaseline
+func SentinelResetTrafficBaseline() *C.char {
+	supervisor.GetController().ResetTrafficBaseline()
+	return C.CString(`{"success": true}`)
+}
+
+//export SentinelSyncClientTrafficBaseline
+func SentinelSyncClientTrafficBaseline(clientKey *C.char) *C.char {
+	key := safeGoString(clientKey)
+	supervisor.GetController().SyncClientTrafficBaseline(key)
+	return C.CString(`{"success": true}`)
+}
+
+//export SentinelComputeTrafficDeltas
+func SentinelComputeTrafficDeltas(snapshotJson *C.char) *C.char {
+	raw := safeGoString(snapshotJson)
+	var snapshot map[string]supervisor.ClientTraffic
+	if strings.TrimSpace(raw) != "" {
+		if err := json.Unmarshal([]byte(raw), &snapshot); err != nil {
+			return marshalErrorC("invalid snapshot JSON: " + err.Error())
+		}
+	}
+	ctrl := supervisor.GetController()
+	sessions := supervisor.GetSessionTracker().GetActiveSessions()
+	return marshalJSONC(ctrl.ComputeTrafficDeltas(snapshot, sessions))
 }

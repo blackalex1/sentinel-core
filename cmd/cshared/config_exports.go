@@ -21,6 +21,29 @@ import (
 func SentinelSetLanguage(lang *C.char) *C.char {
 	goLang := safeGoString(lang)
 	i18n.SetLocale(i18n.Locale(strings.ToLower(strings.TrimSpace(goLang))))
+	respBytes, _ := json.Marshal(map[string]any{
+		"success":  true,
+		"language": string(i18n.GetLocale()),
+	})
+	return C.CString(string(respBytes))
+}
+
+//export SentinelGetLanguage
+func SentinelGetLanguage() *C.char {
+	respBytes, _ := json.Marshal(map[string]any{
+		"success":  true,
+		"language": string(i18n.GetLocale()),
+	})
+	return C.CString(string(respBytes))
+}
+
+//export SentinelLoadLocalesDir
+func SentinelLoadLocalesDir(dirPath *C.char) *C.char {
+	dir := safeGoString(dirPath)
+	if err := i18n.LoadLocalesDir(dir); err != nil {
+		errResp, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
+		return C.CString(string(errResp))
+	}
 	return C.CString(`{"success": true}`)
 }
 

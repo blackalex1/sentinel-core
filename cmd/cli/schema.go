@@ -6,12 +6,13 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/blackalex1/sentinel-core/pkg/i18n"
 	"github.com/blackalex1/sentinel-core/pkg/matrix"
 )
 
 func handleSchema() {
 	fs := flag.NewFlagSet("schema", flag.ExitOnError)
-	lang := fs.String("lang", "ru", "Language for schema descriptions (ru, en)")
+	lang := fs.String("lang", string(i18n.GetLocale()), "Language for schema descriptions (ru, en)")
 	if len(os.Args) > 2 {
 		_ = fs.Parse(os.Args[2:])
 	}

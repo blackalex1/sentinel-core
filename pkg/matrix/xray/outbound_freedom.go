@@ -2,6 +2,8 @@ package xray
 
 import (
 	"github.com/blackalex1/sentinel-core/pkg/i18n"
+	sbfields "github.com/blackalex1/sentinel-core/pkg/matrix/fields/singbox"
+	xrfields "github.com/blackalex1/sentinel-core/pkg/matrix/fields/xray"
 	"github.com/blackalex1/sentinel-core/pkg/matrix/types"
 )
 
@@ -13,7 +15,7 @@ func GetOutboundFreedomCapability(lang string) types.ProtocolCapability {
 		DisplayName:      "Freedom / Direct (" + i18n.T(loc, "UI_OUTBOUND_DIRECT") + ")",
 		Description:      i18n.T(loc, "UI_OUTBOUND_DIRECT_DESC"),
 		SupportedEngines: []string{"xray-core", "sing-box"},
-		Tabs:             []string{"basic"},
+		Tabs:             []string{"basic", "xray_advanced", "singbox_advanced"},
 		TabDefinitions: []types.TabDefinition{
 			{
 				ID:    "basic",
@@ -47,17 +49,37 @@ func GetOutboundFreedomCapability(lang string) types.ProtocolCapability {
 								Label:       i18n.T(loc, "UI_FIELD_DOMAIN_STRATEGY"),
 								Default:     "AsIs",
 								Options: []types.SelectOption{
-									{Value: "AsIs", Label: "AsIs (Без резолва)"},
-									{Value: "UseIP", Label: "UseIP (Резолв DNS)"},
+									{Value: "AsIs", Label: i18n.T(loc, "UI_OPT_STRATEGY_ASIS")},
+									{Value: "UseIP", Label: i18n.T(loc, "UI_OPT_STRATEGY_USEIP")},
 									{Value: "UseIPv4", Label: "UseIPv4"},
 									{Value: "UseIPv6", Label: "UseIPv6"},
 								},
 								GridColumn: "col-12",
 							},
+							{
+								ID:               "ob-freedom-redirect",
+								TargetField:      "redirect",
+								Type:             "text",
+								Label:            i18n.T(loc, "UI_FIELD_FREEDOM_REDIRECT"),
+								Placeholder:      "127.0.0.1:443",
+								SupportedEngines: []string{"xray-core"},
+								GridColumn:       "col-8",
+							},
+							{
+								ID:               "ob-user-level",
+								TargetField:      "userLevel",
+								Type:             "number",
+								Label:            i18n.T(loc, "UI_FIELD_USER_LEVEL"),
+								Default:          0,
+								SupportedEngines: []string{"xray-core"},
+								GridColumn:       "col-4",
+							},
 						},
 					},
 				},
 			},
+			xrfields.BuildOutboundAdvancedTab(lang),
+			sbfields.BuildOutboundAdvancedTab(lang, false),
 		},
 	}
 }

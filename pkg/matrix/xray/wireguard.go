@@ -3,6 +3,7 @@ package xray
 import (
 	"github.com/blackalex1/sentinel-core/pkg/ast"
 	"github.com/blackalex1/sentinel-core/pkg/i18n"
+	"github.com/blackalex1/sentinel-core/pkg/matrix/fields/inbound"
 	"github.com/blackalex1/sentinel-core/pkg/matrix/types"
 )
 
@@ -17,5 +18,6 @@ func GetWireGuardCapability(lang string) types.ProtocolCapability {
 		SupportedSecurity: []string{"none"},
 		Features:          []string{"reserved_bytes", "preshared_key"},
 		Tabs:              []string{"basic", "protocol", "sniffing", "advanced"},
+		TabDefinitions:    inbound.BuildWireGuardTabDefinitions(lang),
 	}
 }

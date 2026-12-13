@@ -59,8 +59,9 @@ func parseTUIC(raw string) (*ast.ServerProfile, error) {
 		SNI:               q.Get("sni"),
 		CongestionControl: q.Get("congestion_control"),
 		UDPRelayMode:      q.Get("udp_relay_mode"),
-		Insecure:          q.Get("allow_insecure") == "1" || q.Get("insecure") == "1",
-		ZeroRTTHandshake:  q.Get("zero_rtt") == "1" || q.Get("zero_rtt_handshake") == "1",
+		Insecure:          isTruthyQueryParam(q.Get("allow_insecure")) || isTruthyQueryParam(q.Get("allowInsecure")) || isTruthyQueryParam(q.Get("insecure")),
+		DisableSNI:        isTruthyQueryParam(q.Get("disable_sni")) || isTruthyQueryParam(q.Get("disableSni")),
+		ZeroRTTHandshake:  isTruthyQueryParam(q.Get("zero_rtt")) || isTruthyQueryParam(q.Get("zero_rtt_handshake")),
 		ALPN:              alpn,
 	}
 
@@ -69,4 +70,42 @@ func parseTUIC(raw string) (*ast.ServerProfile, error) {
 	}
 	profile.Normalize()
 	return profile, nil
+}
+
+func generateTUIC(p *ast.ServerProfile) (string, error) {
+	q := url.Values{}
+	if p.SNI != "" {
+		q.Set("sni", p.SNI)
+	}
+	if p.CongestionControl != "" {
+		q.Set("congestion_control", p.CongestionControl)
+	}
+	if p.UDPRelayMode != "" {
+		q.Set("udp_relay_mode", p.UDPRelayMode)
+	}
+	if p.Insecure {
+		q.Set("allow_insecure", "1")
+	}
+	if p.DisableSNI {
+		q.Set("disable_sni", "1")
+	}
+	if p.ZeroRTTHandshake {
+		q.Set("zero_rtt", "1")
+	}
+	if len(p.ALPN) > 0 {
+		q.Set("alpn", strings.Join(p.ALPN, ","))
+	}
+	queryStr := q.Encode()
+	userPart := url.User(p.UUID).String()
+	if p.Password != "" {
+		userPart = url.UserPassword(p.UUID, p.Password).String()
+	}
+	uri := fmt.Sprintf("tuic://%s@%s", userPart, formatHostPort(p.Address, p.Port))
+	if queryStr != "" {
+		uri += "?" + queryStr
+	}
+	if p.Name != "" {
+		uri += "#" + url.PathEscape(p.Name)
+	}
+	return uri, nil
 }

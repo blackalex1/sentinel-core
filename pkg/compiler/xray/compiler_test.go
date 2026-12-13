@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/blackalex1/sentinel-core/pkg/ast"
+	xroutbounds "github.com/blackalex1/sentinel-core/pkg/compiler/xray/outbounds"
 )
 
 func TestXrayCompiler_NilSpec(t *testing.T) {
@@ -35,13 +36,13 @@ func TestXrayCompiler_ServerNodeNegotiationFailure(t *testing.T) {
 
 func TestXrayCompiler_BuildXrayOutbound_Protocols(t *testing.T) {
 	// Nil node
-	_, err := BuildXrayOutbound(nil)
+	_, err := xroutbounds.Build(nil)
 	if err == nil {
 		t.Fatal("expected error for nil node in BuildXrayOutbound")
 	}
 
 	// Unsupported protocol
-	_, err = BuildXrayOutbound(&ast.ServerProfile{Protocol: "unknown_proto"})
+	_, err = xroutbounds.Build(&ast.ServerProfile{Protocol: "unknown_proto"})
 	if err == nil {
 		t.Fatal("expected error for unknown protocol in BuildXrayOutbound")
 	}
@@ -60,7 +61,7 @@ func TestXrayCompiler_BuildXrayOutbound_Protocols(t *testing.T) {
 		ALPN:        []string{"h2", "http/1.1"},
 		PostQuantum: true,
 	}
-	obVless, err := BuildXrayOutbound(vlessNode)
+	obVless, err := xroutbounds.Build(vlessNode)
 	if err != nil {
 		t.Fatalf("failed to build VLESS outbound: %v", err)
 	}
@@ -84,7 +85,7 @@ func TestXrayCompiler_BuildXrayOutbound_Protocols(t *testing.T) {
 		Fingerprint: "chrome",
 		PostQuantum: true,
 	}
-	obReality, err := BuildXrayOutbound(vlessRealityGrpc)
+	obReality, err := xroutbounds.Build(vlessRealityGrpc)
 	if err != nil {
 		t.Fatalf("failed to build Reality gRPC outbound: %v", err)
 	}
@@ -109,7 +110,7 @@ func TestXrayCompiler_BuildXrayOutbound_Protocols(t *testing.T) {
 		Security:  ast.SecurityTLS,
 		SNI:       "ws.example.com",
 	}
-	obWs, err := BuildXrayOutbound(vlessWs)
+	obWs, err := xroutbounds.Build(vlessWs)
 	if err != nil {
 		t.Fatalf("failed to build WS outbound: %v", err)
 	}
@@ -128,7 +129,7 @@ func TestXrayCompiler_BuildXrayOutbound_Protocols(t *testing.T) {
 		Path:      "/xhttp-path",
 		Host:      "xhttp.example.com",
 	}
-	obXhttp, err := BuildXrayOutbound(vlessXhttp)
+	obXhttp, err := xroutbounds.Build(vlessXhttp)
 	if err != nil {
 		t.Fatalf("failed to build xHTTP outbound: %v", err)
 	}
@@ -144,7 +145,7 @@ func TestXrayCompiler_BuildXrayOutbound_Protocols(t *testing.T) {
 		Port:     443,
 		UUID:     "e99dc462-8409-4e45-bf28-665544332211",
 	}
-	obVmess, err := BuildXrayOutbound(vmessNode)
+	obVmess, err := xroutbounds.Build(vmessNode)
 	if err != nil {
 		t.Fatalf("failed to build VMess outbound: %v", err)
 	}
@@ -159,7 +160,7 @@ func TestXrayCompiler_BuildXrayOutbound_Protocols(t *testing.T) {
 		Port:     443,
 		Password: "trojan-password",
 	}
-	obTrojan, err := BuildXrayOutbound(trojanNode)
+	obTrojan, err := xroutbounds.Build(trojanNode)
 	if err != nil {
 		t.Fatalf("failed to build Trojan outbound: %v", err)
 	}
@@ -175,7 +176,7 @@ func TestXrayCompiler_BuildXrayOutbound_Protocols(t *testing.T) {
 		Password: "ss-password",
 		Cipher:   "aes-256-gcm",
 	}
-	obSSCustom, err := BuildXrayOutbound(ssNodeCustom)
+	obSSCustom, err := xroutbounds.Build(ssNodeCustom)
 	if err != nil {
 		t.Fatalf("failed to build SS outbound: %v", err)
 	}
@@ -190,7 +191,7 @@ func TestXrayCompiler_BuildXrayOutbound_Protocols(t *testing.T) {
 		Port:     8388,
 		Password: "ss-password",
 	}
-	obSSDef, _ := BuildXrayOutbound(ssNodeDefault)
+	obSSDef, _ := xroutbounds.Build(ssNodeDefault)
 	serversSSDef := obSSDef["settings"].(map[string]interface{})["servers"].([]map[string]interface{})
 	if serversSSDef[0]["method"] != "2022-blake3-aes-128-gcm" {
 		t.Errorf("expected default ss method: %+v", serversSSDef)
@@ -207,7 +208,7 @@ func TestXrayCompiler_BuildXrayOutbound_Protocols(t *testing.T) {
 		LocalAddress:  []string{"10.0.0.2/32"},
 		MTU:           1420,
 	}
-	obWg, err := BuildXrayOutbound(wgNode)
+	obWg, err := xroutbounds.Build(wgNode)
 	if err != nil {
 		t.Fatalf("failed to build WireGuard outbound: %v", err)
 	}
@@ -228,7 +229,7 @@ func TestXrayCompiler_BuildXrayOutbound_Protocols(t *testing.T) {
 		BandwidthUp:          "100",
 		BandwidthDown:        "200",
 	}
-	obHy2Remote, err := BuildXrayOutbound(hy2NodeRemote)
+	obHy2Remote, err := xroutbounds.Build(hy2NodeRemote)
 	if err != nil {
 		t.Fatalf("failed to build Hysteria2 remote outbound: %v", err)
 	}
@@ -254,7 +255,7 @@ func TestXrayCompiler_BuildXrayOutbound_Protocols(t *testing.T) {
 		t.Errorf("expected salamander password in finalmask.udp: %+v", udpMasks[0])
 	}
 
-	obHy2V2610, err := buildXrayOutboundWithCoreVersion("hy2", hy2NodeRemote, "v26.10.17")
+	obHy2V2610, err := xroutbounds.BuildWithCoreVersion("hy2", hy2NodeRemote, "v26.10.17")
 	if err != nil {
 		t.Fatalf("failed to build Hysteria2 26.10 outbound: %v", err)
 	}
@@ -268,11 +269,11 @@ func TestXrayCompiler_BuildXrayOutbound_Protocols(t *testing.T) {
 	}
 
 	// 10. Direct and Block
-	obDirect, err := BuildXrayOutbound(&ast.ServerProfile{Protocol: ast.ProtoDirect})
+	obDirect, err := xroutbounds.Build(&ast.ServerProfile{Protocol: ast.ProtoDirect})
 	if err != nil || obDirect["protocol"] != "freedom" {
 		t.Errorf("expected freedom outbound: %+v", obDirect)
 	}
-	obBlock, err := BuildXrayOutbound(&ast.ServerProfile{Protocol: ast.ProtoBlock})
+	obBlock, err := xroutbounds.Build(&ast.ServerProfile{Protocol: ast.ProtoBlock})
 	if err != nil || obBlock["protocol"] != "blackhole" {
 		t.Errorf("expected blackhole outbound: %+v", obBlock)
 	}
@@ -1003,6 +1004,85 @@ func TestXrayCompiler_AllInboundProtocols(t *testing.T) {
 	}
 }
 
+func TestCompile_HysteriaBridgeSocksSetsUserLevel99(t *testing.T) {
+	c := NewCompiler()
+	spec := &ast.ConfigSpec{
+		TargetCore: ast.CoreXray,
+		ServerInbounds: []ast.ServerInboundSpec{
+			{
+				Tag:           "inbound-7-socks",
+				ListenAddress: "127.0.0.1",
+				Port:          14007,
+				Protocol:      ast.ProtoSocks,
+				Clients: []ast.ServerInboundClient{
+					{Email: "hy_bridge_user", Password: "secret"},
+				},
+			},
+		},
+	}
+	cfgJSON, _, err := c.Compile(spec)
+	if err != nil {
+		t.Fatalf("compile failed: %v", err)
+	}
+	var parsed map[string]interface{}
+	if err := json.Unmarshal([]byte(cfgJSON), &parsed); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	inbounds, _ := parsed["inbounds"].([]interface{})
+	found := false
+	for _, raw := range inbounds {
+		ib, _ := raw.(map[string]interface{})
+		if ib["tag"] == "inbound-7-socks" {
+			found = true
+			settings, _ := ib["settings"].(map[string]interface{})
+			if settings["userLevel"] != float64(99) {
+				t.Fatalf("expected userLevel=99 on inbound-7-socks, got %v", settings["userLevel"])
+			}
+			if settings["auth"] != "password" {
+				t.Fatalf("expected auth=password, got %v", settings["auth"])
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("inbound-7-socks missing in compiled config")
+	}
+}
+
+func TestCompile_HysteriaOutboundDefaultStreamNetwork(t *testing.T) {
+	c := NewCompiler()
+	spec := &ast.ConfigSpec{
+		TargetCore: ast.CoreXray,
+		Routing: &ast.RoutingSpec{
+			Outbounds: []map[string]interface{}{
+				{
+					"tag":      "hy-minimal",
+					"protocol": "hysteria",
+					"settings": map[string]interface{}{"address": "3.4.5.6", "port": 443},
+				},
+			},
+		},
+	}
+	cfgJSON, _, err := c.Compile(spec)
+	if err != nil {
+		t.Fatalf("compile failed: %v", err)
+	}
+	var parsed map[string]interface{}
+	if err := json.Unmarshal([]byte(cfgJSON), &parsed); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	for _, raw := range parsed["outbounds"].([]interface{}) {
+		ob, _ := raw.(map[string]interface{})
+		if ob["tag"] == "hy-minimal" {
+			ss, _ := ob["streamSettings"].(map[string]interface{})
+			if ss["network"] != "hysteria" {
+				t.Fatalf("expected default streamSettings.network=hysteria, got %v", ss)
+			}
+			return
+		}
+	}
+	t.Fatalf("hy-minimal outbound missing in compiled config")
+}
+
 
 func TestCompile_XrayBlockIPv6(t *testing.T) {
 	c := NewCompiler()
@@ -1473,5 +1553,338 @@ func TestXrayCompiler_DisabledRulesSkipped(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestXrayCompiler_RegressionFixes(t *testing.T) {
+	c := NewCompiler()
+	spec := &ast.ConfigSpec{
+		TargetCore: ast.CoreXray,
+		ServerNode: &ast.ServerProfile{
+			Name:          "main-wg",
+			Protocol:      ast.ProtoWireGuard,
+			Address:       "198.51.100.2",
+			Port:          51820,
+			PrivateKey:    "cPrivKey0000000000000000000000000000000000=",
+			PeerPublicKey: "pPubKey00000000000000000000000000000000000=",
+			ReservedBytes: []int{1, 2, 3},
+			MTU:           0,
+		},
+		ClientInbound: &ast.ClientInboundSpec{
+			Mode:         ast.InboundModeSystemProxy,
+			HTTPPort:     10809,
+			AuthEnabled:  true,
+			AuthUsername: "alice",
+			AuthPassword: "secret",
+		},
+		DNS: &ast.DNSSpec{Servers: []string{"1.1.1.1"}},
+		Routing: &ast.RoutingSpec{
+			DefaultAction: ast.ActionDirect,
+			Rules: []ast.RoutingRule{
+				{
+					Action:           ast.ActionProxy,
+					OutboundTag:      "proxy",
+					Domains:          []string{"example.org"},
+					PackageUIDs:      []string{"10042"},
+					ProcessNames:     []string{"curl"},
+					NetworkProtocols: []string{"tcp"},
+				},
+			},
+		},
+	}
+
+	cfg, _, err := c.Compile(spec)
+	if err != nil {
+		t.Fatalf("compile failed: %v", err)
+	}
+
+	var parsed map[string]interface{}
+	if err := json.Unmarshal([]byte(cfg), &parsed); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+
+	// HTTP auth check
+	var foundHTTPAuth bool
+	for _, ibRaw := range parsed["inbounds"].([]interface{}) {
+		ib := ibRaw.(map[string]interface{})
+		if ib["tag"] == "http-in" {
+			settings := ib["settings"].(map[string]interface{})
+			if accts, ok := settings["accounts"].([]interface{}); ok && len(accts) == 1 {
+				foundHTTPAuth = true
+			}
+		}
+	}
+	if !foundHTTPAuth {
+		t.Errorf("expected HTTP inbound accounts auth, got: %v", parsed["inbounds"])
+	}
+
+	// WireGuard mtu omitted when 0, reserved present
+	for _, obRaw := range parsed["outbounds"].([]interface{}) {
+		ob := obRaw.(map[string]interface{})
+		if ob["tag"] == "main-wg" {
+			settings := ob["settings"].(map[string]interface{})
+			if _, hasMTU := settings["mtu"]; hasMTU {
+				t.Errorf("expected mtu omitted when <= 0, got %v", settings["mtu"])
+			}
+			if _, hasRes := settings["reserved"]; !hasRes {
+				t.Errorf("expected reserved bytes on WireGuard outbound")
+			}
+		}
+	}
+
+	// Routing rules: resolved "main-wg", no "user" from UIDs/processes, catch-all direct rule
+	rules := parsed["routing"].(map[string]interface{})["rules"].([]interface{})
+	var foundResolvedProxy, foundCatchAllDirect bool
+	for _, rRaw := range rules {
+		rm := rRaw.(map[string]interface{})
+		if _, hasUser := rm["user"]; hasUser {
+			t.Errorf("PackageUIDs/ProcessNames should not populate Xray routing user field: %v", rm)
+		}
+		if rm["outboundTag"] == "proxy" {
+			t.Errorf("abstract 'proxy' outboundTag should have been resolved")
+		}
+		if rm["outboundTag"] == "main-wg" && rm["network"] == "tcp" {
+			foundResolvedProxy = true
+		}
+		if rm["outboundTag"] == "direct" && rm["network"] == "tcp,udp" {
+			foundCatchAllDirect = true
+		}
+	}
+	if !foundResolvedProxy || !foundCatchAllDirect {
+		t.Errorf("expected resolved proxy rule and direct catch-all; proxy=%v catchAll=%v rules=%v",
+			foundResolvedProxy, foundCatchAllDirect, rules)
+	}
+
+	// Global proxy should not leak .ru DNS direct
+	globalSpec := &ast.ConfigSpec{
+		TargetCore: ast.CoreXray,
+		ServerNode: &ast.ServerProfile{
+			ID:       "vless-out",
+			Protocol: ast.ProtoVLESS,
+			Address:  "vpn.example.com",
+			Port:     443,
+			UUID:     "11111111-1111-1111-1111-111111111111",
+		},
+		DNS:     &ast.DNSSpec{Servers: []string{"1.1.1.1"}},
+		Routing: &ast.RoutingSpec{DefaultAction: ast.ActionProxy},
+	}
+	globalCfg, _, err := c.Compile(globalSpec)
+	if err != nil {
+		t.Fatalf("global compile failed: %v", err)
+	}
+	if strings.Contains(globalCfg, "regexp:\\\\.ru$") {
+		t.Errorf("global proxy Xray config should not route .ru DNS direct:\n%s", globalCfg)
+	}
+}
+
+func TestXrayCompiler_RawConfig_PreservesDNSAndPolicyAndAvoidsAPIPortCollision(t *testing.T) {
+	c := NewCompiler()
+	rawJSON := `{
+  "inbounds": [
+    {"tag": "custom-10085", "port": 10085, "protocol": "dokodemo-door", "settings": {}}
+  ],
+  "outbounds": [
+    {"tag": "node-1", "protocol": "vless"}
+  ]
+}`
+	spec := &ast.ConfigSpec{
+		TargetCore:    ast.CoreXray,
+		RawJSONConfig: rawJSON,
+		DNS:           &ast.DNSSpec{Servers: []string{"8.8.8.8"}},
+		Routing: &ast.RoutingSpec{
+			Rules: []ast.RoutingRule{
+				{Action: ast.ActionBlock, Domains: []string{"ads.example.com"}},
+			},
+		},
+	}
+	cfg, _, err := c.Compile(spec)
+	if err != nil {
+		t.Fatalf("raw compile failed: %v", err)
+	}
+	var parsed map[string]interface{}
+	if err := json.Unmarshal([]byte(cfg), &parsed); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+	if _, hasDNS := parsed["dns"]; !hasDNS {
+		t.Errorf("expected spec.DNS preserved in raw config compile")
+	}
+	if !strings.Contains(cfg, "ads.example.com") {
+		t.Errorf("expected spec.Routing.Rules preserved in raw config compile:\n%s", cfg)
+	}
+
+	// Standard server compile: API inbound must avoid colliding with port 10085
+	srvCfg, _, err := c.Compile(&ast.ConfigSpec{
+		TargetCore: ast.CoreXray,
+		ServerInbounds: []ast.ServerInboundSpec{
+			{Tag: "custom-10085", Port: 10085, Protocol: ast.ProtoVLESS},
+		},
+	})
+	if err != nil {
+		t.Fatalf("server compile failed: %v", err)
+	}
+	var srvParsed map[string]interface{}
+	if err := json.Unmarshal([]byte(srvCfg), &srvParsed); err != nil {
+		t.Fatalf("invalid server json: %v", err)
+	}
+	var foundAPI bool
+	for _, ibRaw := range srvParsed["inbounds"].([]interface{}) {
+		ib := ibRaw.(map[string]interface{})
+		if ib["tag"] == "api" {
+			foundAPI = true
+			if ib["port"] == float64(10085) {
+				t.Errorf("expected api inbound to avoid colliding on occupied port 10085")
+			}
+		}
+	}
+	if !foundAPI {
+		t.Errorf("expected api inbound in server config")
+	}
+}
+
+func TestXrayCompiler_AllowInsecureVersionAndCertPinning(t *testing.T) {
+	c := NewCompiler()
+
+	// 1. Default / Xray 26+ omits allowInsecure and emits pinnedPeerCertSha256 when provided
+	for _, proto := range []string{ast.ProtoVLESS, ast.ProtoHysteria2} {
+		node := &ast.ServerProfile{
+			Protocol:  proto,
+			Address:   "203.0.113.15",
+			Port:      443,
+			UUID:      "11111111-1111-1111-1111-111111111111",
+			Password:  "secret",
+			Security:  ast.SecurityTLS,
+			SNI:       "tls.example.com",
+			Insecure:  true,
+		}
+		cfgModern, _, err := c.Compile(&ast.ConfigSpec{
+			TargetCore:  ast.CoreXray,
+			CoreVersion: "26.3.27",
+			ServerNode:  node,
+		})
+		if err != nil {
+			t.Fatalf("modern Xray compile(%s) failed: %v", proto, err)
+		}
+		if strings.Contains(cfgModern, `"allowInsecure"`) {
+			t.Errorf("Xray 26+ config for %s must not emit removed allowInsecure:\n%s", proto, cfgModern)
+		}
+
+		// With PinnedPeerCertSha256 set
+		pinnedNode := *node
+		pinnedNode.PinnedPeerCertSha256 = "deadbeef01234567"
+		cfgPinned, _, err := c.Compile(&ast.ConfigSpec{
+			TargetCore:  ast.CoreXray,
+			CoreVersion: "26.3.27",
+			ServerNode:  &pinnedNode,
+		})
+		if err != nil {
+			t.Fatalf("pinned Xray compile(%s) failed: %v", proto, err)
+		}
+		if !strings.Contains(cfgPinned, `"pinnedPeerCertSha256": "deadbeef01234567"`) {
+			t.Errorf("expected pinnedPeerCertSha256 for %s, got:\n%s", proto, cfgPinned)
+		}
+
+		// Older CoreVersion strings also never emit allowInsecure (modern Xray 26+ pinnedPeerCertSha256 only)
+		cfgLegacy, _, err := c.Compile(&ast.ConfigSpec{
+			TargetCore:  ast.CoreXray,
+			CoreVersion: "25.10.15",
+			ServerNode:  node,
+		})
+		if err != nil {
+			t.Fatalf("legacy-version Xray compile(%s) failed: %v", proto, err)
+		}
+		if strings.Contains(cfgLegacy, `"allowInsecure"`) {
+			t.Errorf("Xray config for %s must never emit removed allowInsecure regardless of CoreVersion:\n%s", proto, cfgLegacy)
+		}
+	}
+}
+
+func TestCompile_XrayMultiHopRegressionFixes(t *testing.T) {
+	c := NewCompiler()
+	vEntry := &ast.ServerProfile{
+		Name:      "VisionEntry",
+		Protocol:  ast.ProtoVLESS,
+		Address:   "198.51.100.1",
+		Port:      443,
+		UUID:      "11111111-1111-4111-8111-111111111111",
+		Flow:      "xtls-rprx-vision",
+		Security:  ast.SecurityReality,
+		PublicKey: "kPubMockKeyForUnitTestsOnly0000000000000002",
+		ShortID:   "abcd",
+		SNI:       "www.microsoft.com",
+		Detour:    "stale-detour",
+		DialerProxy: "stale-dialer",
+	}
+	vExit := &ast.ServerProfile{
+		Name:      "VisionExit",
+		Protocol:  ast.ProtoVLESS,
+		Address:   "203.0.113.2",
+		Port:      443,
+		UUID:      "22222222-2222-4222-8222-222222222222",
+		Flow:      "xtls-rprx-vision",
+		Security:  ast.SecurityReality,
+		PublicKey: "kPubMockKeyForUnitTestsOnly0000000000000003",
+		ShortID:   "ef01",
+		SNI:       "www.apple.com",
+		RawJSONConfig: `{"outbounds":[{"tag":"stale-raw","protocol":"freedom"}]}`,
+	}
+
+	// 1. Vision->Vision retains xtls-rprx-vision on exit hop, clears inherited ChainNodes[0] dialerProxy, ignores ServerNode.RawJSONConfig
+	cfg, _, err := c.Compile(&ast.ConfigSpec{
+		TargetCore:  ast.CoreXray,
+		CoreVersion: "26.11.9",
+		ServerNode:  vExit,
+		ChainNodes:  []*ast.ServerProfile{vEntry, vExit},
+	})
+	if err != nil {
+		t.Fatalf("Compile Vision->Vision failed: %v", err)
+	}
+	if strings.Contains(cfg, "stale-raw") || strings.Contains(cfg, "stale-dialer") {
+		t.Fatalf("unexpected RawJSONConfig or stale dialerProxy in ChainNodes output:\n%s", cfg)
+	}
+	var parsed map[string]interface{}
+	if err := json.Unmarshal([]byte(cfg), &parsed); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	obs := parsed["outbounds"].([]interface{})
+	exitOb := obs[0].(map[string]interface{})
+	exitFlow := exitOb["settings"].(map[string]interface{})["vnext"].([]interface{})[0].(map[string]interface{})["users"].([]interface{})[0].(map[string]interface{})["flow"]
+	if exitFlow != "xtls-rprx-vision" {
+		t.Fatalf("expected Vision exit hop to keep flow xtls-rprx-vision, got %v", exitFlow)
+	}
+
+	// 2. StrictMode rejects combining top-level spec.RawJSONConfig with ChainNodes
+	if _, _, err := c.Compile(&ast.ConfigSpec{
+		TargetCore:    ast.CoreXray,
+		StrictMode:    true,
+		RawJSONConfig: `{"outbounds":[]}`,
+		ChainNodes:    []*ast.ServerProfile{vEntry, vExit},
+	}); err == nil {
+		t.Fatalf("expected StrictMode error when combining spec.RawJSONConfig with ChainNodes")
+	}
+
+	// 3. Hysteria2 bridge honors StrictMode and preserves empty SNI when PinnedPeerCertSha256 is present
+	hyNoSNINoPin := &ast.ServerProfile{
+		Name: "HyNoSNI", Protocol: ast.ProtoHysteria2, Address: "198.51.100.3", Port: 8443, Password: "pw",
+	}
+	if _, _, err := c.Compile(&ast.ConfigSpec{
+		TargetCore: ast.CoreXray, CoreVersion: "26.11.9", StrictMode: true,
+		ChainNodes: []*ast.ServerProfile{vEntry, hyNoSNINoPin},
+	}); err == nil {
+		t.Fatalf("expected StrictMode error for bridged Hysteria2 missing both SNI and PinnedPeerCertSha256")
+	}
+	hyPinnedNoSNI := &ast.ServerProfile{
+		Name: "HyPin", Protocol: ast.ProtoHysteria2, Address: "198.51.100.3", Port: 8443, Password: "pw",
+		PinnedPeerCertSha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		DialerProxy:          "stale-hy-dialer",
+	}
+	cfgHyPin, _, err := c.Compile(&ast.ConfigSpec{
+		TargetCore: ast.CoreXray, CoreVersion: "26.11.9", StrictMode: true,
+		ChainNodes: []*ast.ServerProfile{vEntry, hyPinnedNoSNI},
+	})
+	if err != nil {
+		t.Fatalf("expected pinned SNI-less Hysteria2 bridge to succeed in StrictMode: %v", err)
+	}
+	if strings.Contains(cfgHyPin, `"serverName": "198.51.100.3"`) || strings.Contains(cfgHyPin, "stale-hy-dialer") {
+		t.Fatalf("unexpected injected SNI or stale dialerProxy in bridged Hy2 config:\n%s", cfgHyPin)
 	}
 }

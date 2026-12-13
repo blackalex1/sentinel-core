@@ -26,15 +26,14 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@f111f3307d8850f501ac008e886eec1fd1932a34 # v5.3.0
         with:
-          go-version: '1.24'
+          go-version: '1.25'
           cache: true
           cache-dependency-path: go.mod
 
-      - name: Run Full Test Suite (Multi-threaded & Parallel)
+      - name: Run Full Test Suite (Sequential Packages to Prevent Singleton/Port Contention)
         run: |
-          CPU_COUNT=$(nproc 2>/dev/null || echo 4)
-          echo "Running test suite with ${CPU_COUNT} parallel worker threads..."
-          go test -v -race -p "${CPU_COUNT}" -parallel "${CPU_COUNT}" ./...
+          echo "Running test suite with race detector (p=1)..."
+          go test -v -race -p 1 ./...
 
   # 2. Multi-platform cross-compilation (Server, Desktop, Mobile/Android) and release publishing
   build-and-release:
@@ -48,7 +47,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@f111f3307d8850f501ac008e886eec1fd1932a34 # v5.3.0
         with:
-          go-version: '1.24'
+          go-version: '1.25'
           cache: true
           cache-dependency-path: go.mod
 
@@ -165,8 +164,8 @@ jobs:
           build_cshared "Linux arm64 .so" env CC=aarch64-linux-gnu-gcc CGO_ENABLED=1 GOOS=linux GOARCH=arm64 go build -buildmode=c-shared -ldflags="$LDFLAGS" -o dist/libsentinel-core-linux-arm64.so ./cmd/cshared &
           pids+=($!)
 
-          # Windows amd64 DLL
-          build_cshared "Windows amd64 .dll" env CC=x86_64-w64-mingw32-gcc CGO_ENABLED=1 GOOS=windows GOARCH=amd64 go build -buildmode=c-shared -ldflags="$LDFLAGS" -o dist/sentinel-core-windows-amd64.dll ./cmd/cshared &
+          # Windows amd64 DLL (unified libsentinel-core-{os}-{arch}.dll convention)
+          build_cshared "Windows amd64 .dll" env CC=x86_64-w64-mingw32-gcc CGO_ENABLED=1 GOOS=windows GOARCH=amd64 go build -buildmode=c-shared -ldflags="$LDFLAGS" -o dist/libsentinel-core-windows-amd64.dll ./cmd/cshared &
           pids+=($!)
 
           # Locate Android NDK for Android compilation
@@ -213,12 +212,21 @@ jobs:
             fi
           done
 
+          # Preserve architecture-specific C-shared headers (32-bit ARM must not use 64-bit linux-amd64.h)
           cp dist/libsentinel-core-linux-amd64.h dist/sentinel-core.h 2>/dev/null || true
+          for hdr in dist/libsentinel-core-*.h; do
+            [ -e "$hdr" ] || continue
+            base=$(basename "$hdr")
+            cp "$hdr" "dist/${base#lib}"
+            rm -f "$hdr"
+          done
 
           if [ $failed -ne 0 ]; then
             echo "❌ Parallel C-Shared / FFI cross-compilation encountered errors!" >&2
             exit 1
           fi
+
+          (cd dist && sha256sum sentinel-core-* libsentinel-core-* sentinel-core*.h > checksums.txt)
 
           ls -lh dist/
 
@@ -242,7 +250,8 @@ jobs:
             dist/libsentinel-core-linux-amd64.so
             dist/libsentinel-core-linux-arm64.so
             dist/libsentinel-core-android*
-            dist/sentinel-core-windows-amd64.dll
-            dist/sentinel-core.h
+            dist/libsentinel-core-windows-amd64.dll
+            dist/sentinel-core*.h
+            dist/checksums.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

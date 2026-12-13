@@ -26,8 +26,23 @@ type PublicIPInfo struct {
 
 var (
 	ipv4Regex = regexp.MustCompile(`\b(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\b`)
-	ipv6Regex = regexp.MustCompile(`\b(?:[A-Fa-f0-9]{1,4}:){7}[A-Fa-f0-9]{1,4}\b`)
 )
+
+func extractIPFromText(text string) string {
+	if m := ipv4Regex.FindString(text); m != "" {
+		return m
+	}
+	for _, tok := range strings.Fields(text) {
+		cand := strings.Trim(tok, "[](),;\"'")
+		if cand == "" {
+			continue
+		}
+		if ip := net.ParseIP(cand); ip != nil {
+			return ip.String()
+		}
+	}
+	return ""
+}
 
 type ipEndpoint struct {
 	URL      string
@@ -183,10 +198,7 @@ var defaultIPEndpoints = []ipEndpoint{
 		IsJSON: false,
 		Parser: func(body []byte) (*PublicIPInfo, error) {
 			text := strings.TrimSpace(string(body))
-			match := ipv4Regex.FindString(text)
-			if match == "" {
-				match = ipv6Regex.FindString(text)
-			}
+			match := extractIPFromText(text)
 			if match == "" {
 				return nil, fmt.Errorf("no valid IP found in amazonaws response")
 			}

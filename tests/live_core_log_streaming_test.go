@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -21,25 +22,27 @@ import (
 )
 
 func findBinary(name string) string {
-	candidates := []string{
-		"../bin/" + name,
-		"../bin/" + name + ".exe",
-		"../../panel/bin/" + name,
-		"../../panel/bin/" + name + ".exe",
-		"../panel/bin/" + name,
-		"../panel/bin/" + name + ".exe",
-		"bin/" + name,
-		"bin/" + name + ".exe",
+	var names []string
+	if runtime.GOOS == "windows" {
+		names = []string{name + ".exe", name}
+	} else {
+		names = []string{name, name + ".exe"}
 	}
-	for _, c := range candidates {
-		if fi, err := os.Stat(c); err == nil && !fi.IsDir() {
-			abs, _ := filepath.Abs(c)
-			return abs
+	dirs := []string{"../bin", "../../panel/bin", "../panel/bin", "bin"}
+	for _, dir := range dirs {
+		for _, n := range names {
+			c := filepath.Join(dir, n)
+			if fi, err := os.Stat(c); err == nil && !fi.IsDir() {
+				abs, _ := filepath.Abs(c)
+				return abs
+			}
 		}
 	}
-	if lp, err := exec.LookPath(name); err == nil {
-		abs, _ := filepath.Abs(lp)
-		return abs
+	for _, n := range names {
+		if lp, err := exec.LookPath(n); err == nil {
+			abs, _ := filepath.Abs(lp)
+			return abs
+		}
 	}
 	return ""
 }

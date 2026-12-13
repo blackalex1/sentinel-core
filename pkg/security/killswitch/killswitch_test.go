@@ -128,3 +128,22 @@ func TestDNSLeakGuard_StrictRules(t *testing.T) {
 	}
 }
 
+func TestDNSLeakGuard_StrictTrustedIPsOn853And443(t *testing.T) {
+	guard := NewDNSLeakGuard(true)
+	trusted := net.ParseIP("1.1.1.1")
+	untrusted := net.ParseIP("198.51.100.9")
+
+	if !guard.AllowDNSQuery(trusted, 853, true) {
+		t.Errorf("expected trusted DNS IP on 853 to be allowed")
+	}
+	if !guard.AllowDNSQuery(trusted, 443, true) {
+		t.Errorf("expected trusted DNS IP on 443 to be allowed")
+	}
+	if guard.AllowDNSQuery(untrusted, 853, true) {
+		t.Errorf("expected untrusted DoT IP on 853 to be blocked even when VPN is active")
+	}
+	if guard.AllowDNSQuery(untrusted, 443, true) {
+		t.Errorf("expected untrusted DoH IP on 443 to be blocked even when VPN is active")
+	}
+}
+
