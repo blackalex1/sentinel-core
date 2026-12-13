@@ -246,10 +246,12 @@ jobs:
             dist/sentinel-core-windows-arm64.exe
             dist/sentinel-core-darwin-amd64
             dist/sentinel-core-darwin-arm64
-            dist/sentinel-core-android*
+            dist/sentinel-core-android-arm
+            dist/sentinel-core-android-arm64
+            dist/sentinel-core-android-x86_64
             dist/libsentinel-core-linux-amd64.so
             dist/libsentinel-core-linux-arm64.so
-            dist/libsentinel-core-android*
+            dist/libsentinel-core-android-*.so
             dist/libsentinel-core-windows-amd64.dll
             dist/sentinel-core*.h
             dist/checksums.txt
