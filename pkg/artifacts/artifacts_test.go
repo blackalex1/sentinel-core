@@ -431,9 +431,10 @@ func TestSingBoxGitHubDigestVerificationStrict(t *testing.T) {
 		InvalidateReleaseCache()
 	}()
 
+	_, _, _, exeExt := PlatformStrings()
 	var zipBuf bytes.Buffer
 	zw := zip.NewWriter(&zipBuf)
-	w, _ := zw.Create("sing-box.exe")
+	w, _ := zw.Create("sing-box" + exeExt)
 	_, _ = w.Write([]byte("FAKE_SINGBOX"))
 	_ = zw.Close()
 	goodZip := zipBuf.Bytes()
