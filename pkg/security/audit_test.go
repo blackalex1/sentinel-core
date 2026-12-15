@@ -2,6 +2,7 @@ package security
 
 import (
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -522,6 +523,28 @@ func TestUnifiedSecurityEngine_RegressionFixes(t *testing.T) {
 	}
 	if !v2.IsBlocked || v2.Action != "BLOCK" {
 		t.Errorf("expected 2nd attempt (>= MaxThreshold=2) to be blocked, got: %+v", v2)
+	}
+}
+
+func TestUnifiedSecurityEngine_StructuredVerdictContext(t *testing.T) {
+	engine := NewUnifiedSecurityEngine(0)
+	defer engine.Stop()
+
+	engine.ConfigurePolicy(SecurityPolicyConfig{
+		Mode:           ModeStrictBlock,
+		ProtectedPorts: []int{445},
+	})
+
+	_ = engine.IngestCoreLog(`INFO [12345 0ms] router: found process path: C:\Tools\nmap.exe`)
+	v := engine.IngestCoreLog(`INFO [12345 2ms] inbound/tun[tun-in]: inbound connection to bad.example.org:445`)
+	if v == nil {
+		t.Fatalf("expected non-nil verdict from Sing-box correlated connection log")
+	}
+	if !v.ThreatDetected || v.Port != 445 || v.DestinationHost != "bad.example.org" {
+		t.Fatalf("expected structured verdict fields (port=445, host=bad.example.org, threat_detected), got: %+v", *v)
+	}
+	if !strings.Contains(strings.ToLower(v.CallerID), "nmap.exe") {
+		t.Fatalf("expected caller_id to carry correlated nmap.exe process, got: %q", v.CallerID)
 	}
 }
 

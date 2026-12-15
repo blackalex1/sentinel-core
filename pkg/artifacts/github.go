@@ -22,11 +22,12 @@ type repoMeta struct {
 }
 
 var targetRepos = map[string]repoMeta{
-	"xray":           {Owner: "XTLS", Repo: "Xray-core", ReleaseURL: "https://github.com/XTLS/Xray-core/releases"},
-	"sing-box":       {Owner: "SagerNet", Repo: "sing-box", ReleaseURL: "https://github.com/SagerNet/sing-box/releases"},
-	"hysteria2":      {Owner: "HyNetworks", Repo: "hysteria", ReleaseURL: "https://github.com/HyNetworks/hysteria/releases"},
-	"sentinel-core":  {Owner: "blackalex1", Repo: "sentinel-core", ReleaseURL: "https://github.com/blackalex1/sentinel-core/releases"},
-	"sentinel-panel": {Owner: "blackalex1", Repo: "sentinel-panel", ReleaseURL: "https://github.com/blackalex1/sentinel-panel/releases"},
+	"xray":            {Owner: "XTLS", Repo: "Xray-core", ReleaseURL: "https://github.com/XTLS/Xray-core/releases"},
+	"sing-box":        {Owner: "SagerNet", Repo: "sing-box", ReleaseURL: "https://github.com/SagerNet/sing-box/releases"},
+	"hysteria2":       {Owner: "HyNetworks", Repo: "hysteria", ReleaseURL: "https://github.com/HyNetworks/hysteria/releases"},
+	"sentinel-core":   {Owner: "blackalex1", Repo: "sentinel-core", ReleaseURL: "https://github.com/blackalex1/sentinel-core/releases"},
+	"sentinel-panel":  {Owner: "blackalex1", Repo: "sentinel-panel", ReleaseURL: "https://github.com/blackalex1/sentinel-panel/releases"},
+	"sentinel-mobile": {Owner: "blackalex1", Repo: "sentinel-mobile", ReleaseURL: "https://github.com/blackalex1/sentinel-mobile/releases"},
 }
 
 type cacheItem struct {
@@ -66,6 +67,27 @@ type ghAssetJSON struct {
 	Name               string `json:"name"`
 	BrowserDownloadURL string `json:"browser_download_url"`
 	Size               int64  `json:"size"`
+	Digest             string `json:"digest"`
+}
+
+func normalizeGitHubDigestSHA256(digest string) string {
+	trimmed := strings.TrimSpace(digest)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.HasPrefix(strings.ToLower(trimmed), "sha256:") {
+		trimmed = strings.TrimSpace(trimmed[len("sha256:"):])
+	}
+	if len(trimmed) != 64 {
+		return ""
+	}
+	for i := 0; i < len(trimmed); i++ {
+		c := trimmed[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return ""
+		}
+	}
+	return strings.ToLower(trimmed)
 }
 
 type ghReleaseJSON struct {
@@ -89,13 +111,25 @@ func selectAssetDownloadURL(normTarget, rawTag string, assets []ghAssetJSON) str
 	switch normTarget {
 	case "xray":
 		var assetName string
-		if osName == "windows" {
+		switch osName {
+		case "windows":
 			if arch == "arm64" {
 				assetName = "Xray-windows-arm64-v8a.zip"
 			} else {
 				assetName = "Xray-windows-64.zip"
 			}
-		} else {
+		case "android":
+			switch arch {
+			case "arm64":
+				assetName = "Xray-android-arm64-v8a.zip"
+			case "arm":
+				assetName = "Xray-android-armeabi-v7a.zip"
+			case "x86_64", "amd64":
+				assetName = "Xray-android-amd64.zip"
+			default:
+				assetName = "Xray-android-arm64-v8a.zip"
+			}
+		default:
 			if arch == "arm64" {
 				assetName = "Xray-linux-arm64-v8a.zip"
 			} else {
@@ -124,6 +158,30 @@ func selectAssetDownloadURL(normTarget, rawTag string, assets []ghAssetJSON) str
 		}
 	case "sentinel-core":
 		expectedNames = []string{fmt.Sprintf("libsentinel-core-%s-%s%s", osName, arch, libExt)}
+		expectedABI := ""
+		if osName == "android" {
+			switch arch {
+			case "arm64":
+				expectedABI = "arm64-v8a"
+			case "arm":
+				expectedABI = "armeabi-v7a"
+			case "x86_64":
+				expectedABI = "x86_64"
+			}
+		}
+		fallbackMatchers = func(n string) bool {
+			if !strings.HasSuffix(n, strings.ToLower(libExt)) {
+				return false
+			}
+			if expectedABI != "" {
+				return mapAssetABI(n) == expectedABI
+			}
+			return strings.Contains(n, osName) && strings.Contains(n, arch)
+		}
+	case "sentinel-mobile":
+		fallbackMatchers = func(n string) bool {
+			return strings.HasSuffix(n, ".apk")
+		}
 	}
 
 	for _, exp := range expectedNames {
@@ -141,10 +199,27 @@ func selectAssetDownloadURL(normTarget, rawTag string, assets []ghAssetJSON) str
 			}
 		}
 	}
-	if len(assets) > 0 {
-		return assets[0].BrowserDownloadURL
-	}
 	return ""
+}
+
+func mapAssetABI(name string) string {
+	lower := strings.ToLower(name)
+	switch {
+	case strings.Contains(lower, "android-arm64") || strings.Contains(lower, "arm64-v8a"):
+		return "arm64-v8a"
+	case strings.Contains(lower, "android-arm.") || strings.Contains(lower, "android-armv7") || strings.Contains(lower, "armeabi-v7a"):
+		return "armeabi-v7a"
+	case strings.Contains(lower, "android-x86_64") || strings.Contains(lower, "android-amd64"):
+		return "x86_64"
+	case strings.Contains(lower, "windows-amd64") || strings.Contains(lower, "windows-64"):
+		return "windows-amd64"
+	case strings.Contains(lower, "linux-amd64") || strings.Contains(lower, "linux-64"):
+		return "linux-amd64"
+	case strings.Contains(lower, "linux-arm64"):
+		return "linux-arm64"
+	default:
+		return "unknown"
+	}
 }
 
 func buildAtomAssetURL(normTarget, rawTag string, meta repoMeta) string {
@@ -157,14 +232,28 @@ func buildAtomAssetURL(normTarget, rawTag string, meta repoMeta) string {
 			tag = "v" + tag
 		}
 		name := "Xray-linux-64.zip"
-		if osName == "windows" {
+		switch osName {
+		case "windows":
 			if arch == "arm64" {
 				name = "Xray-windows-arm64-v8a.zip"
 			} else {
 				name = "Xray-windows-64.zip"
 			}
-		} else if arch == "arm64" {
-			name = "Xray-linux-arm64-v8a.zip"
+		case "android":
+			switch arch {
+			case "arm64":
+				name = "Xray-android-arm64-v8a.zip"
+			case "arm":
+				name = "Xray-android-armeabi-v7a.zip"
+			case "x86_64", "amd64":
+				name = "Xray-android-amd64.zip"
+			default:
+				name = "Xray-android-arm64-v8a.zip"
+			}
+		default:
+			if arch == "arm64" {
+				name = "Xray-linux-arm64-v8a.zip"
+			}
 		}
 		return fmt.Sprintf("%s/%s/%s/releases/download/%s/%s", gitHubWebBase, meta.Owner, meta.Repo, tag, name)
 	case "sing-box":
@@ -294,6 +383,19 @@ func fetchAllTargetReleases(normTarget, proxyURL string, force bool) ([]ReleaseE
 						if name == "" {
 							name = tag
 						}
+						releaseAssets := make([]ReleaseAsset, 0, len(r.Assets))
+						for _, a := range r.Assets {
+							if strings.TrimSpace(a.Name) == "" || strings.TrimSpace(a.BrowserDownloadURL) == "" {
+								continue
+							}
+							releaseAssets = append(releaseAssets, ReleaseAsset{
+								Name:        a.Name,
+								DownloadURL: a.BrowserDownloadURL,
+								Size:        a.Size,
+								ABI:         mapAssetABI(a.Name),
+								SHA256:      normalizeGitHubDigestSHA256(a.Digest),
+							})
+						}
 						entries = append(entries, ReleaseEntry{
 							Tag:          tag,
 							Name:         name,
@@ -303,6 +405,7 @@ func fetchAllTargetReleases(normTarget, proxyURL string, force bool) ([]ReleaseE
 							PublishedAt:  r.PublishedAt,
 							Body:         r.Body,
 							HTMLURL:      r.HTMLURL,
+							Assets:       releaseAssets,
 						})
 					}
 					sort.SliceStable(entries, func(i, j int) bool {
@@ -316,7 +419,7 @@ func fetchAllTargetReleases(normTarget, proxyURL string, force bool) ([]ReleaseE
 		}
 	}
 
-	if len(entries) == 0 && normTarget != "sentinel-core" && normTarget != "sentinel-panel" {
+	if len(entries) == 0 && normTarget != "sentinel-core" && normTarget != "sentinel-panel" && normTarget != "sentinel-mobile" {
 		if atom := fetchAtomReleases(normTarget, meta, client); len(atom) > 0 {
 			entries = atom
 			fetchOK = true

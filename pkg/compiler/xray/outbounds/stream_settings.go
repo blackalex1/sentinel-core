@@ -256,10 +256,14 @@ func BuildStreamSettingsWithErr(node *ast.ServerProfile, strictSNI bool) (map[st
 	return stream, nil
 }
 
-// applyCommonOptions injects optional Xray mux and streamSettings.sockopt fields.
+// applyCommonOptions injects optional Xray sendThrough, mux, and streamSettings.sockopt fields.
 func applyCommonOptions(out map[string]interface{}, node *ast.ServerProfile) {
 	if out == nil || node == nil {
 		return
+	}
+
+	if st := strings.TrimSpace(node.SendThrough); st != "" {
+		out["sendThrough"] = st
 	}
 
 	if node.Mux || node.MuxConcurrency > 0 || node.XUDPConcurrency > 0 || node.XUDPProxyUDP443 != "" {

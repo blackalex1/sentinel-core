@@ -128,6 +128,7 @@ type ServerProfile struct {
 	TCPFastOpen    interface{} `json:"tcpFastOpen,omitempty"`
 	DialerProxy    string      `json:"dialerProxy,omitempty"`
 	Detour         string      `json:"detour,omitempty"`
+	SendThrough    string      `json:"sendThrough,omitempty"`
 	InterfaceName  string      `json:"interface,omitempty"`
 	DomainStrategy string      `json:"domainStrategy,omitempty"`
 	DomainResolver string      `json:"domainResolver,omitempty"`

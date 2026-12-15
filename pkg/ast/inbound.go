@@ -32,6 +32,8 @@ type ClientInboundSpec struct {
 	EndpointIP       string   `json:"endpointIp,omitempty"` // e.g. "172.19.0.1/30"
 	Inet4Address     string   `json:"inet4Address,omitempty"`
 	Inet6Address     string   `json:"inet6Address,omitempty"`
+	DirectInterface  string   `json:"directInterface,omitempty"`
+	DirectSendThrough string  `json:"directSendThrough,omitempty"`
 	IncludePackages  []string `json:"includePackages,omitempty"`
 	ExcludePackages  []string `json:"excludePackages,omitempty"`
 

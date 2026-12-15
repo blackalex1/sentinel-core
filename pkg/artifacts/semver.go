@@ -7,7 +7,7 @@ import (
 )
 
 var (
-	validTagRE    = regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$`)
+	validTagRE    = regexp.MustCompile(`^v?\d+(?:\.\d+){1,3}(?:-[0-9A-Za-z.-]+)?$`)
 	digitsChunkRE = regexp.MustCompile(`\d+`)
 )
 
@@ -72,7 +72,7 @@ func NormalizeVersion(ver string) string {
 }
 
 type parsedSemVer struct {
-	nums [3]int
+	nums [4]int
 	pre  []string
 }
 
@@ -92,12 +92,12 @@ func parseSemVer(ver string) (parsedSemVer, bool) {
 			}
 		}
 	}
-	matches := digitsChunkRE.FindAllString(core, 3)
+	matches := digitsChunkRE.FindAllString(core, 4)
 	if len(matches) == 0 {
 		return parsedSemVer{}, false
 	}
 	var res parsedSemVer
-	for i := 0; i < len(matches) && i < 3; i++ {
+	for i := 0; i < len(matches) && i < 4; i++ {
 		res.nums[i], _ = strconv.Atoi(matches[i])
 	}
 	res.pre = preParts
@@ -117,7 +117,7 @@ func CompareVersions(a, b string) int {
 	if !okB {
 		return 1
 	}
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 4; i++ {
 		if pa.nums[i] != pb.nums[i] {
 			if pa.nums[i] > pb.nums[i] {
 				return 1

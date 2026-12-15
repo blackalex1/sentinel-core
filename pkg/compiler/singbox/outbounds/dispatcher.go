@@ -57,7 +57,7 @@ func BuildWithTag(tag string, node *ast.ServerProfile) (map[string]interface{}, 
 		return buildWireGuardOutbound(tag, node)
 	case ast.ProtoSocks, "socks5":
 		return buildSocksOutbound(tag, node)
-	case ast.ProtoHTTP:
+	case ast.ProtoHTTP, "https":
 		return buildHTTPOutbound(tag, node)
 	case ast.ProtoDirect, "freedom":
 		return map[string]interface{}{"type": "direct", "tag": tag}, nil

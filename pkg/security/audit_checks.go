@@ -27,13 +27,13 @@ func (e *UnifiedSecurityEngine) AuditConnection(req SecurityAuditRequest) Securi
 	}
 
 	if v, handled := e.checkPreAuditVerdicts(caller, req, policy, now, nowMs); handled {
-		return v
+		return withAuditContext(v, caller, req)
 	}
 
 	isSensitive := isSensitiveAuditPort(req, policy)
 
 	if req.IsExplicitBlock && !isSensitive {
-		return SecurityAuditVerdict{
+		return withAuditContext(SecurityAuditVerdict{
 			IsBlocked:      true,
 			ShouldBlock:    false,
 			ThreatDetected: false,
@@ -42,7 +42,7 @@ func (e *UnifiedSecurityEngine) AuditConnection(req SecurityAuditRequest) Securi
 			Action:         "DROP",
 			RiskScore:      0,
 			Timestamp:      nowMs,
-		}
+		}, caller, req)
 	}
 
 	if !isSensitive && IsSafeSystemTraffic(req.DestinationIP, req.DestinationHost, req.Port) {
@@ -57,7 +57,7 @@ func (e *UnifiedSecurityEngine) AuditConnection(req SecurityAuditRequest) Securi
 			Timestamp:      nowMs,
 		}
 		e.recordSafePcapIfActive(req, &v, now, nowMs)
-		return v
+		return withAuditContext(v, caller, req)
 	}
 
 	e.mu.Lock()
@@ -82,7 +82,24 @@ func (e *UnifiedSecurityEngine) AuditConnection(req SecurityAuditRequest) Securi
 	}
 
 	e.recordAuditPcapLocked(profile, &verdict, req, now, nowMs)
-	return verdict
+	return withAuditContext(verdict, caller, req)
+}
+
+func withAuditContext(v SecurityAuditVerdict, caller string, req SecurityAuditRequest) SecurityAuditVerdict {
+	if caller != "" {
+		v.CallerID = caller
+	}
+	host := strings.TrimSpace(req.DestinationHost)
+	if host == "" {
+		host = strings.TrimSpace(req.DestinationIP)
+	}
+	if host != "" {
+		v.DestinationHost = host
+	}
+	if req.Port > 0 {
+		v.Port = req.Port
+	}
+	return v
 }
 
 func resolveCallerID(req SecurityAuditRequest) string {

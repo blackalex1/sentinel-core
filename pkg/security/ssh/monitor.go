@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/blackalex1/sentinel-core/pkg/events"
+	"github.com/blackalex1/sentinel-core/pkg/sysproc"
 )
 
 // JournalLogger defines the interface for recording SSH events into the threat journal.
@@ -209,7 +210,9 @@ func (m *SSHMonitor) KillSSHSession(pid int) error {
 	m.mu.Unlock()
 
 	if runtime.GOOS == "windows" {
-		return exec.Command("taskkill", "/F", "/PID", strconv.Itoa(pid)).Run()
+		cmd := exec.Command("taskkill", "/F", "/PID", strconv.Itoa(pid))
+		sysproc.HideWindow(cmd)
+		return cmd.Run()
 	}
 	return exec.Command("kill", "-9", strconv.Itoa(pid)).Run()
 }

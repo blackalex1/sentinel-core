@@ -3,7 +3,14 @@ package security
 import (
 	"encoding/json"
 	"fmt"
+	"net"
+	"regexp"
 	"strings"
+)
+
+var (
+	ruleGeoTagRE = regexp.MustCompile(`^(geoip|geosite):[a-zA-Z0-9_-]+$`)
+	ruleDomainRE = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
 )
 
 // PortAction defines the reaction when a connection to a sensitive port is detected.
@@ -204,4 +211,44 @@ func FromJSON(jsonStr string) (*SecurityConfig, error) {
 		return nil, err
 	}
 	return &cfg, nil
+}
+
+// ValidateRuleOrConfig validates either a full JSON SecurityConfig or a single domain/IP/CIDR/geosite rule matcher.
+func ValidateRuleOrConfig(raw string) (bool, string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false, "Rule cannot be empty"
+	}
+	if strings.HasPrefix(trimmed, "{") {
+		if _, err := FromJSON(trimmed); err != nil {
+			return false, "Invalid security configuration syntax"
+		}
+		return true, "Valid configuration"
+	}
+	if strings.ContainsAny(trimmed, " \t\r\n") {
+		return false, "Invalid domain, IP or geosite format"
+	}
+	if ruleGeoTagRE.MatchString(trimmed) {
+		return true, "Rule syntax valid"
+	}
+	if strings.Contains(trimmed, "/") {
+		if _, _, err := net.ParseCIDR(trimmed); err == nil {
+			return true, "Rule syntax valid"
+		}
+		return false, "Invalid CIDR format"
+	}
+	if net.ParseIP(strings.Trim(trimmed, "[]")) != nil {
+		return true, "Rule syntax valid"
+	}
+	cleanDomain := trimmed
+	for _, prefix := range []string{"domain:", "full:", "keyword:"} {
+		if strings.HasPrefix(cleanDomain, prefix) {
+			cleanDomain = strings.TrimPrefix(cleanDomain, prefix)
+			break
+		}
+	}
+	if cleanDomain == "" || !ruleDomainRE.MatchString(cleanDomain) {
+		return false, "Invalid domain, IP or geosite format"
+	}
+	return true, "Rule syntax valid"
 }

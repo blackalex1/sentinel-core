@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/blackalex1/sentinel-core/pkg/sysproc"
 )
 
 var allowedSupervisorBinaries = map[string]bool{
@@ -159,6 +161,7 @@ func startCoreCommand(cleanBin string, args []string, workDir, binDir string, wi
 		}
 		return cmd, nil, nil, errOut, errErr, err
 	}
+	attachProcessCleanup(cmd)
 	return cmd, stdoutPipe, stderrPipe, errOut, errErr, nil
 }
 
@@ -234,6 +237,7 @@ func (pm *ProcessManager) DetectCoreVersion(coreName, binPath string) string {
 	for _, args := range argsList {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		cmd := exec.CommandContext(ctx, cleanBin, args...)
+		sysproc.HideWindow(cmd)
 		cmd.Dir = binDir
 		cmd.Env = append(os.Environ(),
 			"XRAY_LOCATION_ASSET="+binDir,

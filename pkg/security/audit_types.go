@@ -111,6 +111,9 @@ type SecurityAuditVerdict struct {
 	IsSystemFlagged bool                 `json:"is_system_flagged"`
 	ThreatDetected  bool                 `json:"threat_detected"`
 	ThreatType      ThreatClassification `json:"threat_type"`
+	CallerID        string               `json:"caller_id,omitempty"`
+	DestinationHost string               `json:"destination_host,omitempty"`
+	Port            int                  `json:"port,omitempty"`
 	Description     string               `json:"description"`
 	Action          string               `json:"action"` // "BLOCK", "ALLOW", "ALERT", "FLAG_SYSTEM"
 	RiskScore       int                  `json:"risk_score"`

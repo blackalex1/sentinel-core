@@ -1888,3 +1888,72 @@ func TestCompile_XrayMultiHopRegressionFixes(t *testing.T) {
 		t.Fatalf("unexpected injected SNI or stale dialerProxy in bridged Hy2 config:\n%s", cfgHyPin)
 	}
 }
+
+func TestXrayCompiler_TunDirectAndProxyOptions(t *testing.T) {
+	c := NewCompiler()
+	for _, proto := range []string{"socks5", "https"} {
+		spec := &ast.ConfigSpec{
+			TargetCore: ast.CoreXray,
+			LogLevel:   "warn",
+			AccessLog:  "console",
+			ErrorLog:   "console",
+			DNSLog:     true,
+			ServerNode: &ast.ServerProfile{
+				Name:          "ProxyNode",
+				Protocol:      proto,
+				Address:       "198.51.100.50",
+				Port:          1080,
+				Username:      "u1",
+				Password:      "p1",
+				SendThrough:   "192.168.1.42",
+				InterfaceName: "Ethernet",
+			},
+			ClientInbound: &ast.ClientInboundSpec{
+				Mode:              ast.InboundModeDesktopTun,
+				SocksPort:         10808,
+				HTTPPort:          10809,
+				DirectSendThrough: "192.168.1.42",
+				DirectInterface:   "Ethernet",
+			},
+		}
+		outJSON, _, err := c.Compile(spec)
+		if err != nil {
+			t.Fatalf("compile failed for %s: %v", proto, err)
+		}
+		var parsed map[string]interface{}
+		if err := json.Unmarshal([]byte(outJSON), &parsed); err != nil {
+			t.Fatalf("unmarshal failed: %v", err)
+		}
+		logObj := parsed["log"].(map[string]interface{})
+		if logObj["dnsLog"] != true || logObj["access"] != "" || logObj["error"] != "" {
+			t.Fatalf("unexpected log config for %s: %+v", proto, logObj)
+		}
+		var foundProxy, foundDirect bool
+		for _, rawOb := range parsed["outbounds"].([]interface{}) {
+			ob := rawOb.(map[string]interface{})
+			switch ob["tag"] {
+			case "ProxyNode":
+				foundProxy = true
+				if ob["sendThrough"] != "192.168.1.42" {
+					t.Fatalf("expected ProxyNode sendThrough, got %v", ob["sendThrough"])
+				}
+				so := ob["streamSettings"].(map[string]interface{})["sockopt"].(map[string]interface{})
+				if so["interface"] != "Ethernet" {
+					t.Fatalf("expected ProxyNode interface Ethernet, got %v", so["interface"])
+				}
+			case "direct":
+				foundDirect = true
+				if ob["sendThrough"] != "192.168.1.42" {
+					t.Fatalf("expected direct sendThrough, got %v", ob["sendThrough"])
+				}
+				so := ob["streamSettings"].(map[string]interface{})["sockopt"].(map[string]interface{})
+				if so["interface"] != "Ethernet" {
+					t.Fatalf("expected direct interface Ethernet, got %v", so["interface"])
+				}
+			}
+		}
+		if !foundProxy || !foundDirect {
+			t.Fatalf("missing expected outbounds (proxy=%v direct=%v)", foundProxy, foundDirect)
+		}
+	}
+}

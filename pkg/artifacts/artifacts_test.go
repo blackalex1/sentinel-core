@@ -21,6 +21,9 @@ func TestSemverAndChannelHelpers(t *testing.T) {
 	if IsPrereleaseTag("v0.0.26", false) {
 		t.Fatal("stable tag flagged as prerelease")
 	}
+	if !IsValidVersionTag("v0.0.0.4-beta") {
+		t.Fatal("4-segment version tag v0.0.0.4-beta must be valid")
+	}
 	if !IsPrereleaseTag("v0.0.26-beta", false) || !IsPrereleaseTag("0.0.26-rc.1", false) {
 		t.Fatal("beta/rc tags must be detected as prerelease")
 	}
@@ -137,9 +140,9 @@ func TestArchiveZipSlipAndTarGzGuards(t *testing.T) {
 
 func TestDownloadSentinelCoreChecksumVerificationAndGeo(t *testing.T) {
 	InvalidateReleaseCache()
-	origWeb := gitHubWebBase
+	origAPI, origWeb := gitHubAPIBase, gitHubWebBase
 	defer func() {
-		gitHubWebBase = origWeb
+		gitHubAPIBase, gitHubWebBase = origAPI, origWeb
 		InvalidateReleaseCache()
 	}()
 
@@ -148,15 +151,24 @@ func TestDownloadSentinelCoreChecksumVerificationAndGeo(t *testing.T) {
 	cliAsset := fmt.Sprintf("sentinel-core-%s-%s%s", osName, arch, exeExt)
 	goodLib := []byte("VALID_SENTINEL_LIB_BYTES")
 	goodCLI := []byte("VALID_SENTINEL_CLI_BYTES")
+	goodGeo := bytes.Repeat([]byte("G"), 2048)
 	libSum := sha256.Sum256(goodLib)
 	cliSum := sha256.Sum256(goodCLI)
+	geoSum := sha256.Sum256(goodGeo)
 	goodHex := hex.EncodeToString(libSum[:])
 	cliHex := hex.EncodeToString(cliSum[:])
+	geoHex := hex.EncodeToString(geoSum[:])
 
 	corruptLib := true
+	serveChecksums := true
+	serveGeoChecksums := true
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/checksums.txt"):
+			if !serveChecksums {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
 			_, _ = fmt.Fprintf(w, "%s  %s\n%s  %s\n", goodHex, libAsset, cliHex, cliAsset)
 		case strings.HasSuffix(r.URL.Path, "/"+libAsset):
 			if corruptLib {
@@ -168,14 +180,26 @@ func TestDownloadSentinelCoreChecksumVerificationAndGeo(t *testing.T) {
 			_, _ = w.Write(goodCLI)
 		case strings.HasSuffix(r.URL.Path, "/sentinel-core.h"):
 			_, _ = w.Write([]byte("/* header */"))
+		case strings.HasSuffix(r.URL.Path, "/geoip.dat.sha256sum"):
+			if !serveGeoChecksums {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = fmt.Fprintf(w, "%s  geoip.dat\n", geoHex)
+		case strings.HasSuffix(r.URL.Path, "/geosite.dat.sha256sum"):
+			if !serveGeoChecksums {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = fmt.Fprintf(w, "%s  geosite.dat\n", geoHex)
 		case strings.HasSuffix(r.URL.Path, "/geoip.dat") || strings.HasSuffix(r.URL.Path, "/geosite.dat"):
-			_, _ = w.Write(bytes.Repeat([]byte("G"), 2048))
+			_, _ = w.Write(goodGeo)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	defer srv.Close()
-	gitHubWebBase = srv.URL
+	gitHubAPIBase, gitHubWebBase = srv.URL, srv.URL
 
 	binDir := filepath.Join(t.TempDir(), "bin")
 	_ = os.MkdirAll(binDir, 0o755)
@@ -194,6 +218,19 @@ func TestDownloadSentinelCoreChecksumVerificationAndGeo(t *testing.T) {
 	if cur, _ := os.ReadFile(targetLib); string(cur) != "ORIGINAL_CORE" {
 		t.Fatal("original core library must remain untouched on checksum failure")
 	}
+
+	// 1b. Missing checksums.txt must also reject install (no unverified skip).
+	serveChecksums = false
+	corruptLib = false
+	resNoCs := DownloadCoreArtifact(DownloadArtifactRequest{
+		Target:  "sentinel-core",
+		BinDir:  binDir,
+		Version: "v0.0.30",
+	})
+	if resNoCs.Success || !strings.Contains(resNoCs.Error, "checksums.txt") {
+		t.Fatalf("expected missing checksums.txt error, got: %+v", resNoCs)
+	}
+	serveChecksums = true
 
 	// 2. Valid checksum atomically swaps library, alias, CLI, and header.
 	corruptLib = false
@@ -215,7 +252,18 @@ func TestDownloadSentinelCoreChecksumVerificationAndGeo(t *testing.T) {
 		t.Fatal("expected updated CLI binary")
 	}
 
-	// 3. Geo files download & status check.
+	// 3. Geo files download requires valid .sha256sum & reports status.
+	serveGeoChecksums = false
+	geoMissingCs := DownloadGeoFiles(GeoDownloadRequest{
+		BinDir:     binDir,
+		GeoIPURL:   srv.URL + "/geoip.dat",
+		GeositeURL: srv.URL + "/geosite.dat",
+	})
+	if geoMissingCs.Success || geoMissingCs.GeoIP || geoMissingCs.Geosite {
+		t.Fatalf("expected geo files without .sha256sum to fail, got: %+v", geoMissingCs)
+	}
+	serveGeoChecksums = true
+
 	geoRes := DownloadGeoFiles(GeoDownloadRequest{
 		BinDir:     binDir,
 		GeoIPURL:   srv.URL + "/geoip.dat",
@@ -227,5 +275,294 @@ func TestDownloadSentinelCoreChecksumVerificationAndGeo(t *testing.T) {
 	geoStatus := GetGeoFilesStatus(binDir, "", "")
 	if !geoStatus.GeoIP.Exists || !geoStatus.Geosite.Exists || geoStatus.GeoIP.SizeKB < 1.5 {
 		t.Fatalf("unexpected geo status: %+v", geoStatus)
+	}
+}
+
+func TestParseDgstSHA256AndMobileTarget(t *testing.T) {
+	sample := "MD5= abc\nSHA2-256= A1B2C3D4E5F60718293a4b5c6d7e8f901234567890abcdef1234567890abcdef\n"
+	got := ParseDgstSHA256(sample)
+	want := "a1b2c3d4e5f60718293a4b5c6d7e8f901234567890abcdef1234567890abcdef"
+	if got != want {
+		t.Fatalf("ParseDgstSHA256 mismatch: got=%s want=%s", got, want)
+	}
+
+	InvalidateReleaseCache()
+	origAPI, origWeb := gitHubAPIBase, gitHubWebBase
+	defer func() {
+		gitHubAPIBase, gitHubWebBase = origAPI, origWeb
+		InvalidateReleaseCache()
+	}()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/repos/blackalex1/sentinel-mobile/releases"):
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"tag_name":     "v0.0.6",
+					"name":         "Sentinel v0.0.6",
+					"prerelease":   false,
+					"published_at": "2026-12-10T00:00:00Z",
+					"body":         "Release notes",
+					"html_url":     "https://github.com/blackalex1/sentinel-mobile/releases/tag/v0.0.6",
+					"assets": []map[string]any{
+						{
+							"name":                 "sentinel-foss-release.apk",
+							"browser_download_url": "https://github.com/blackalex1/sentinel-mobile/releases/download/v0.0.6/sentinel-foss-release.apk",
+							"size":                 123456,
+						},
+					},
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	gitHubAPIBase, gitHubWebBase = srv.URL, srv.URL
+
+	chk := CheckReleaseUpdate(ReleaseCheckRequest{
+		Target:         "sentinel-mobile",
+		CurrentVersion: "0.0.5",
+		IsInstalled:    true,
+		Force:          true,
+	})
+	if !chk.Success || !chk.HasUpdate || chk.LatestVersion != "v0.0.6" || len(chk.Releases) != 1 {
+		t.Fatalf("unexpected sentinel-mobile update check: %+v", chk)
+	}
+	if !strings.HasSuffix(chk.Releases[0].DownloadURL, ".apk") {
+		t.Fatalf("expected apk download_url on release entry, got: %q", chk.Releases[0].DownloadURL)
+	}
+	if !IsNewerVersion("v0.0.0.5-beta", "v0.0.0.4-beta") {
+		t.Fatalf("expected v0.0.0.5-beta > v0.0.0.4-beta")
+	}
+
+	apkBytes := bytes.Repeat([]byte("PK"), 1024)
+	apkSum := sha256.Sum256(apkBytes)
+	apkHex := hex.EncodeToString(apkSum[:])
+	apkSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/checksums.txt"):
+			_, _ = fmt.Fprintf(w, "%s  sentinel-foss-release.apk\n", apkHex)
+		case strings.HasSuffix(r.URL.Path, "/sentinel-foss-release.apk"):
+			_, _ = w.Write(apkBytes)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer apkSrv.Close()
+	gitHubWebBase = apkSrv.URL
+
+	apkDir := t.TempDir()
+	apkRes := DownloadCoreArtifact(DownloadArtifactRequest{
+		Target:      "sentinel-mobile",
+		BinDir:      apkDir,
+		Version:     "v0.0.6",
+		DownloadURL: apkSrv.URL + "/blackalex1/sentinel-mobile/releases/download/v0.0.6/sentinel-foss-release.apk",
+	})
+	if !apkRes.Success || apkRes.BinPath != filepath.Join(apkDir, "sentinel_update.apk") {
+		t.Fatalf("expected sentinel-mobile APK download success, got %+v", apkRes)
+	}
+
+	// Missing checksums.txt must reject sentinel-mobile APK installation.
+	noCsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/sentinel-foss-release.apk"):
+			_, _ = w.Write(apkBytes)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer noCsSrv.Close()
+	gitHubWebBase = noCsSrv.URL
+
+	apkMissingCs := DownloadCoreArtifact(DownloadArtifactRequest{
+		Target:      "sentinel-mobile",
+		BinDir:      apkDir,
+		Version:     "v0.0.6",
+		DownloadURL: noCsSrv.URL + "/blackalex1/sentinel-mobile/releases/download/v0.0.6/sentinel-foss-release.apk",
+	})
+	if apkMissingCs.Success || !strings.Contains(apkMissingCs.Error, "checksums.txt") {
+		t.Fatalf("expected missing checksums.txt error, got %+v", apkMissingCs)
+	}
+
+	// Real sentinel-mobile releases publish SHA256SUMS.txt; verify it is accepted as well.
+	shaSumsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/SHA256SUMS.txt"):
+			_, _ = fmt.Fprintf(w, "%s  sentinel-foss-release.apk\n", strings.ToUpper(apkHex))
+		case strings.HasSuffix(r.URL.Path, "/sentinel-foss-release.apk"):
+			_, _ = w.Write(apkBytes)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer shaSumsSrv.Close()
+	gitHubWebBase = shaSumsSrv.URL
+
+	apkViaShaSums := DownloadCoreArtifact(DownloadArtifactRequest{
+		Target:      "sentinel-mobile",
+		BinDir:      apkDir,
+		Version:     "v0.0.6",
+		DownloadURL: shaSumsSrv.URL + "/blackalex1/sentinel-mobile/releases/download/v0.0.6/sentinel-foss-release.apk",
+	})
+	if !apkViaShaSums.Success {
+		t.Fatalf("expected SHA256SUMS.txt verification to succeed, got %+v", apkViaShaSums)
+	}
+
+	// Blind assets[0] fallback must NOT pick unrelated architecture assets.
+	wrongURL := selectAssetDownloadURL("sing-box", "v1.14.9", []ghAssetJSON{
+		{Name: "unrelated-plan9-riscv.tar.gz", BrowserDownloadURL: "https://github.com/SagerNet/sing-box/releases/download/v1.14.9/unrelated.tar.gz"},
+	})
+	if wrongURL != "" {
+		t.Fatalf("expected empty URL when no matching platform asset exists, got %q", wrongURL)
+	}
+
+	// Parse GitHub API digest ("sha256:...") onto ReleaseAsset.
+	if got := normalizeGitHubDigestSHA256("sha256:" + strings.ToUpper(apkHex)); got != apkHex {
+		t.Fatalf("normalizeGitHubDigestSHA256 failed: got=%q want=%q", got, apkHex)
+	}
+}
+
+func TestSingBoxGitHubDigestVerificationStrict(t *testing.T) {
+	InvalidateReleaseCache()
+	origAPI, origWeb := gitHubAPIBase, gitHubWebBase
+	defer func() {
+		gitHubAPIBase, gitHubWebBase = origAPI, origWeb
+		InvalidateReleaseCache()
+	}()
+
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	w, _ := zw.Create("sing-box.exe")
+	_, _ = w.Write([]byte("FAKE_SINGBOX"))
+	_ = zw.Close()
+	goodZip := zipBuf.Bytes()
+	goodSum := sha256.Sum256(goodZip)
+	goodHex := hex.EncodeToString(goodSum[:])
+
+	var sbSrv *httptest.Server
+	var digestMode string
+	sbSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/repos/SagerNet/sing-box/releases"):
+			asset := map[string]any{
+				"name":                 "sing-box-1.14.9-windows-amd64.zip",
+				"browser_download_url": sbSrv.URL + "/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-windows-amd64.zip",
+				"size":                 len(goodZip),
+			}
+			switch digestMode {
+			case "wrong":
+				asset["digest"] = "sha256:" + strings.Repeat("0", 64)
+			case "good":
+				asset["digest"] = "sha256:" + goodHex
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{{
+				"tag_name": "v1.14.9",
+				"name":     "v1.14.9",
+				"assets":   []map[string]any{asset},
+			}})
+		case strings.HasSuffix(r.URL.Path, "/sing-box-1.14.9-windows-amd64.zip"):
+			_, _ = w.Write(goodZip)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer sbSrv.Close()
+	gitHubAPIBase, gitHubWebBase = sbSrv.URL, sbSrv.URL
+
+	binDir := t.TempDir()
+	resNoDigest := DownloadCoreArtifact(DownloadArtifactRequest{
+		Target:      "sing-box",
+		BinDir:      binDir,
+		Version:     "v1.14.9",
+		DownloadURL: sbSrv.URL + "/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-windows-amd64.zip",
+	})
+	if resNoDigest.Success || !strings.Contains(resNoDigest.Error, "checksums.txt missing or has no SHA-256 entry") {
+		t.Fatalf("expected sing-box install without GitHub API digest to fail with missing checksum, got: %+v", resNoDigest)
+	}
+
+	InvalidateReleaseCache()
+	digestMode = "wrong"
+	resWrongDigest := DownloadCoreArtifact(DownloadArtifactRequest{
+		Target:      "sing-box",
+		BinDir:      binDir,
+		Version:     "v1.14.9",
+		DownloadURL: sbSrv.URL + "/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-windows-amd64.zip",
+	})
+	if resWrongDigest.Success || !strings.Contains(resWrongDigest.Error, "SHA-256 mismatch") {
+		t.Fatalf("expected sing-box install with mismatched GitHub API digest to fail, got: %+v", resWrongDigest)
+	}
+
+	InvalidateReleaseCache()
+	digestMode = "good"
+	resWithDigest := DownloadCoreArtifact(DownloadArtifactRequest{
+		Target:      "sing-box",
+		BinDir:      binDir,
+		Version:     "v1.14.9",
+		DownloadURL: sbSrv.URL + "/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-windows-amd64.zip",
+	})
+	// Fake dummy payload passes SHA-256 verification and archive extraction cleanly,
+	// then stops at runBinarySelfTest because dummy bytes are not a runnable binary.
+	if !resWithDigest.Success && !strings.Contains(resWithDigest.Error, "self-test failed:") {
+		t.Fatalf("expected sing-box install with valid GitHub API digest to pass verification and extraction, got: %+v", resWithDigest)
+	}
+}
+
+func TestBSDChecksumsAndArchLibLayout(t *testing.T) {
+	bsdHash := strings.Repeat("a", 64)
+	parsed := ParseChecksumsMap(fmt.Sprintf("SHA256 (sing-box-1.13.18-windows-amd64.zip) = %s\n", bsdHash))
+	if parsed["sing-box-1.13.18-windows-amd64.zip"] != bsdHash {
+		t.Fatalf("expected BSD checksum match, got: %+v", parsed)
+	}
+
+	InvalidateReleaseCache()
+	origAPI, origWeb := gitHubAPIBase, gitHubWebBase
+	defer func() {
+		gitHubAPIBase, gitHubWebBase = origAPI, origWeb
+		InvalidateReleaseCache()
+	}()
+
+	osName, arch, libExt, exeExt := PlatformStrings()
+	libAsset := fmt.Sprintf("libsentinel-core-%s-%s%s", osName, arch, libExt)
+	cliAsset := fmt.Sprintf("sentinel-core-%s-%s%s", osName, arch, exeExt)
+	goodLib := []byte("ARCH_LIB_BYTES")
+	goodCLI := []byte("ARCH_CLI_BYTES")
+	libSum := sha256.Sum256(goodLib)
+	cliSum := sha256.Sum256(goodCLI)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/checksums.txt"):
+			_, _ = fmt.Fprintf(w, "SHA256 (%s) = %x\nSHA256 (%s) = %x\n", libAsset, libSum, cliAsset, cliSum)
+		case strings.HasSuffix(r.URL.Path, "/"+libAsset):
+			_, _ = w.Write(goodLib)
+		case strings.HasSuffix(r.URL.Path, "/"+cliAsset):
+			_, _ = w.Write(goodCLI)
+		case strings.HasSuffix(r.URL.Path, "/sentinel-core.h"):
+			_, _ = w.Write([]byte("/* h */"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	gitHubAPIBase, gitHubWebBase = srv.URL, srv.URL
+
+	binDir := t.TempDir()
+	archLibPath := filepath.Join(binDir, libAsset)
+	_ = os.WriteFile(archLibPath, []byte("OLD_ARCH_LIB"), 0o755)
+
+	res := DownloadCoreArtifact(DownloadArtifactRequest{
+		Target:  "sentinel-core",
+		BinDir:  binDir,
+		Version: "v0.0.31",
+	})
+	if !res.Success || res.LibPath != archLibPath {
+		t.Fatalf("expected arch-named lib install to update %s cleanly, got: %+v", archLibPath, res)
+	}
+	if cur, _ := os.ReadFile(archLibPath); !bytes.Equal(cur, goodLib) {
+		t.Fatalf("expected archLib updated on disk")
+	}
+	if _, err := os.Stat(filepath.Join(binDir, "libsentinel-core"+libExt)); !os.IsNotExist(err) {
+		t.Fatalf("expected no duplicate unprefixed libsentinel-core%s created in arch layout", libExt)
 	}
 }

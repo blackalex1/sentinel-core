@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/blackalex1/sentinel-core/pkg/sysproc"
 )
 
 // ErrInvalidClientID indicates a client identifier failed validation checks.
@@ -205,6 +207,7 @@ func (c *RemoteNodeClient) runSSHCommand(remoteCmd string) (string, error) {
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "ssh", args...)
+	sysproc.HideWindow(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

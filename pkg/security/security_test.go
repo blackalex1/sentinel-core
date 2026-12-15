@@ -194,3 +194,36 @@ func TestSecurityManager_Operations(t *testing.T) {
 	sm.ZeroizeMemory([]byte("secret key"))
 }
 
+func TestValidateRuleOrConfig(t *testing.T) {
+	validCases := []string{
+		"google.com",
+		"domain:youtube.com",
+		"192.168.1.0/24",
+		"2001:db8::/32",
+		"8.8.8.8",
+		"geosite:category-ads-all",
+		"geoip:private",
+		`{"enabled":true}`,
+	}
+	for _, tc := range validCases {
+		ok, msg := ValidateRuleOrConfig(tc)
+		if !ok {
+			t.Fatalf("expected %q to validate, got err=%q", tc, msg)
+		}
+	}
+
+	invalidCases := []string{
+		"",
+		"   ",
+		"invalid domain with spaces!",
+		"not_an_ip/99",
+		`{"port_guard":{"action":"bad"}}`,
+		"{broken",
+	}
+	for _, tc := range invalidCases {
+		if ok, _ := ValidateRuleOrConfig(tc); ok {
+			t.Fatalf("expected %q to fail validation", tc)
+		}
+	}
+}
+

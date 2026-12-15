@@ -58,7 +58,9 @@ func GetCapabilities(core ast.TargetCore, version string) *CoreCapabilities {
 				ast.ProtoHysteria2:   true, // Supported via local loopback chain or native hysteria
 				"hysteria":           true,
 				ast.ProtoSocks:       true,
+				"socks5":             true,
 				ast.ProtoHTTP:        true,
+				"https":              true,
 				ast.ProtoDirect:      true,
 				"freedom":            true,
 				ast.ProtoBlock:       true,
@@ -110,6 +112,7 @@ func GetCapabilities(core ast.TargetCore, version string) *CoreCapabilities {
 				ast.ProtoSocks:       true,
 				"socks5":             true,
 				ast.ProtoHTTP:        true,
+				"https":              true,
 				ast.ProtoMixed:       true,
 				ast.ProtoRedirect:    true,
 				ast.ProtoTProxy:      true,

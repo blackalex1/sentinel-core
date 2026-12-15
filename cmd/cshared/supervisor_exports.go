@@ -207,3 +207,13 @@ func SentinelStepSingBoxFailover() *C.char {
 	}
 	return C.CString(`{"success": true}`)
 }
+
+//export SentinelPrepareSingboxRules
+func SentinelPrepareSingboxRules(configPath *C.char, workDir *C.char, prefetch C.int) *C.char {
+	count := supervisor.PrepareSingboxRules(safeGoString(configPath), safeGoString(workDir), prefetch != 0)
+	respBytes, _ := json.Marshal(map[string]any{
+		"success":     true,
+		"initialized": count,
+	})
+	return C.CString(string(respBytes))
+}

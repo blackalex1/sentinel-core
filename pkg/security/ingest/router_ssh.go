@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/blackalex1/sentinel-core/pkg/sysproc"
 )
 
 // RouterSSHConfig contains connection parameters for remote router streaming.
@@ -120,6 +122,7 @@ func (w *RouterSSHWatcher) streamRemote(ctx context.Context) {
 	}
 
 	cmd := exec.CommandContext(ctx, "ssh", sshArgs...)
+	sysproc.HideWindow(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return

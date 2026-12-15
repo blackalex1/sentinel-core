@@ -53,9 +53,8 @@ $env:CGO_LDFLAGS = "-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384"
 $ldflags = "-s -w -X main.Version=$Version -extldflags=-Wl,-z,max-page-size=16384"
 
 $targets = @(
-    @{ Arch = "arm64"; CC = "aarch64-linux-android24-clang.cmd"; Out = "arm64-v8a" },
-    @{ Arch = "arm";   CC = "armv7a-linux-androideabi24-clang.cmd"; Out = "armeabi-v7a" },
-    @{ Arch = "amd64"; CC = "x86_64-linux-android24-clang.cmd";    Out = "x86_64" }
+    @{ Arch = "arm64"; CC = "aarch64-linux-android29-clang.cmd"; Out = "arm64-v8a" },
+    @{ Arch = "amd64"; CC = "x86_64-linux-android29-clang.cmd";    Out = "x86_64" }
 )
 
 foreach ($t in $targets) {

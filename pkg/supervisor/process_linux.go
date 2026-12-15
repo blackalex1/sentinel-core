@@ -72,3 +72,7 @@ func hasAmbientCaps(cmd *exec.Cmd) bool {
 func shouldRetryWithoutAmbientCaps(err error) bool {
 	return errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOSYS)
 }
+
+func attachProcessCleanup(_ *exec.Cmd) {}
+
+func releaseProcessCleanup(_ *exec.Cmd) {}

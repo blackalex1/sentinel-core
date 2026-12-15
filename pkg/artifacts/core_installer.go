@@ -1,3 +1,5 @@
+//go:build !android
+
 package artifacts
 
 import (
@@ -35,6 +37,7 @@ func downloadSentinelCorePair(req DownloadArtifactRequest, taskKey string) Downl
 	cliAsset := fmt.Sprintf("sentinel-core-%s-%s%s", osName, arch, exeExt)
 	headerAsset := "sentinel-core.h"
 
+	archLib := filepath.Join(req.BinDir, libAsset)
 	targetLib := filepath.Join(req.BinDir, "libsentinel-core"+libExt)
 	aliasLib := filepath.Join(req.BinDir, "sentinel-core"+libExt)
 	targetCLI := filepath.Join(req.BinDir, "sentinel-core"+exeExt)
@@ -42,16 +45,7 @@ func downloadSentinelCorePair(req DownloadArtifactRequest, taskKey string) Downl
 
 	client := newHTTPClient(req.ProxyURL, 45*time.Second)
 
-	checksums := map[string]string{}
-	if csURLs := expandMirrorURLs(baseURL + "/checksums.txt"); len(csURLs) > 0 {
-		csTmp := filepath.Join(req.BinDir, ".checksums.tmp")
-		if ok, _ := downloadToFileWithProgress(client, csURLs, csTmp, "", "Fetching checksums", "checksums.txt"); ok {
-			if b, err := os.ReadFile(csTmp); err == nil {
-				checksums = ParseChecksumsMap(string(b))
-			}
-			_ = os.Remove(csTmp)
-		}
-	}
+	checksums := fetchReleaseChecksums(client, baseURL, req.BinDir, []string{"checksums.txt", "SHA256SUMS.txt"})
 
 	libTmp := filepath.Join(req.BinDir, ".lib_core.tmp")
 	cliTmp := filepath.Join(req.BinDir, ".cli_core.tmp")
@@ -66,51 +60,94 @@ func downloadSentinelCorePair(req DownloadArtifactRequest, taskKey string) Downl
 	if ok, err := downloadToFileWithProgress(client, expandMirrorURLs(baseURL+"/"+libAsset), libTmp, taskKey, "Downloading "+libAsset, libAsset); !ok {
 		return fail(fmt.Sprintf("failed to download %s: %v", libAsset, err))
 	}
-	if wantSHA, ok := checksums[libAsset]; ok {
-		gotSHA, sErr := sha256FileHex(libTmp)
-		if sErr != nil || gotSHA != wantSHA {
-			return fail(fmt.Sprintf("SHA-256 mismatch for %s (got=%s want=%s)", libAsset, gotSHA, wantSHA))
-		}
+	wantLibSHA := checksums[libAsset]
+	if wantLibSHA == "" {
+		wantLibSHA = resolveReleaseAssetSHA256("sentinel-core", tag, baseURL+"/"+libAsset, req.ProxyURL, req.SHA256)
+	}
+	if err := verifyFileSHA256(libTmp, wantLibSHA, libAsset); err != nil {
+		return fail(err.Error())
 	}
 
 	cliOK, _ := downloadToFileWithProgress(client, expandMirrorURLs(baseURL+"/"+cliAsset), cliTmp, taskKey, "Downloading "+cliAsset, cliAsset)
 	if cliOK {
-		if wantSHA, ok := checksums[cliAsset]; ok {
-			gotSHA, sErr := sha256FileHex(cliTmp)
-			if sErr != nil || gotSHA != wantSHA {
-				return fail(fmt.Sprintf("SHA-256 mismatch for %s (got=%s want=%s)", cliAsset, gotSHA, wantSHA))
-			}
+		wantCLISHA := checksums[cliAsset]
+		if wantCLISHA == "" {
+			wantCLISHA = resolveReleaseAssetSHA256("sentinel-core", tag, baseURL+"/"+cliAsset, req.ProxyURL, "")
+		}
+		if err := verifyFileSHA256(cliTmp, wantCLISHA, cliAsset); err != nil {
+			return fail(err.Error())
 		}
 	}
 
 	hdrOK, _ := downloadToFileWithProgress(client, expandMirrorURLs(baseURL+"/"+headerAsset), hdrTmp, "", "Downloading header", headerAsset)
 
-	if err := replaceFileAtomic(libTmp, targetLib); err != nil {
-		return fail(err.Error())
-	}
-	_ = copyFile(targetLib, aliasLib)
-	if runtime.GOOS != "windows" {
-		_ = os.Chmod(targetLib, 0o755)
-		_ = os.Chmod(aliasLib, 0o755)
+	var restartRequired bool
+	installedLib := targetLib
+	_, archExists := os.Stat(archLib)
+	_, targetExists := os.Stat(targetLib)
+
+	// On Windows desktop distributions (x-pc), only libsentinel-core-<os>-<arch>.dll exists on disk;
+	// update that active file directly (or stage .pending_update when locked) without creating unused duplicates.
+	if archLib != targetLib && archExists == nil && os.IsNotExist(targetExists) {
+		staged, err := installOrStageFile(libTmp, archLib, true)
+		if err != nil {
+			return fail(err.Error())
+		}
+		restartRequired = staged
+		installedLib = archLib
+		if runtime.GOOS != "windows" {
+			_ = os.Chmod(archLib, 0o755)
+		}
+	} else {
+		stagedLib, err := installOrStageFile(libTmp, targetLib, true)
+		if err != nil {
+			return fail(err.Error())
+		}
+		if stagedLib {
+			restartRequired = true
+		}
+		if aliasStaged, _ := installOrStageFile(libTmp, aliasLib, true); aliasStaged {
+			restartRequired = true
+		}
+		if archLib != targetLib && archExists == nil {
+			if archStaged, _ := installOrStageFile(libTmp, archLib, true); archStaged {
+				restartRequired = true
+			}
+		}
+		if runtime.GOOS != "windows" {
+			_ = os.Chmod(targetLib, 0o755)
+			_ = os.Chmod(aliasLib, 0o755)
+		}
 	}
 	if cliOK {
-		if err := replaceFileAtomic(cliTmp, targetCLI); err != nil {
+		cliStaged, err := installOrStageFile(cliTmp, targetCLI, true)
+		if err != nil {
 			return fail(err.Error())
+		}
+		if cliStaged {
+			restartRequired = true
 		}
 		if runtime.GOOS != "windows" {
 			_ = os.Chmod(targetCLI, 0o755)
 		}
 	}
 	if hdrOK {
-		_ = replaceFileAtomic(hdrTmp, targetHeader)
+		_, _ = installOrStageFile(hdrTmp, targetHeader, true)
 	}
 
-	SetProgress(taskKey, ProgressSnapshot{Active: false, Percent: 100, Finished: true, Success: true, Stage: "Installed", Filename: libAsset})
+	msg := fmt.Sprintf("Sentinel-Core %s installed", tag)
+	stageLabel := "Installed"
+	if restartRequired {
+		msg = fmt.Sprintf("Sentinel-Core %s staged for restart", tag)
+		stageLabel = "Staged"
+	}
+	SetProgress(taskKey, ProgressSnapshot{Active: false, Percent: 100, Finished: true, Success: true, Stage: stageLabel, Filename: libAsset})
 	return DownloadArtifactResult{
-		Success: true,
-		Version: tag,
-		BinPath: targetCLI,
-		LibPath: targetLib,
-		Message: fmt.Sprintf("Sentinel-Core %s installed", tag),
+		Success:         true,
+		Version:         tag,
+		BinPath:         targetCLI,
+		LibPath:         installedLib,
+		RestartRequired: restartRequired,
+		Message:         msg,
 	}
 }

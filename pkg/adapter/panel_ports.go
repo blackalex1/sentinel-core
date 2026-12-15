@@ -45,10 +45,11 @@ type ValidateOutboundRequest struct {
 	StrictForm     bool                   `json:"strictForm,omitempty"`
 }
 
-// PickFreePortRequest provides occupied DB ports & panel port for picking an available port.
+// PickFreePortRequest provides occupied DB ports, panel port, and explicit exclusions for picking an available port.
 type PickFreePortRequest struct {
 	ExistingInbounds []PanelInboundRecord `json:"existingInbounds,omitempty"`
 	PanelPort        int                  `json:"panelPort,omitempty"`
+	ExcludePorts     []int                `json:"excludePorts,omitempty"`
 }
 
 // ValidationResult reports validation outcome plus optional UI field/tab hints.
@@ -259,6 +260,11 @@ func PickFreePort(req PickFreePortRequest) (int, error) {
 	used := map[int]bool{}
 	if req.PanelPort > 0 {
 		used[req.PanelPort] = true
+	}
+	for _, p := range req.ExcludePorts {
+		if p > 0 {
+			used[p] = true
+		}
 	}
 	for _, ib := range req.ExistingInbounds {
 		if ib.Port > 0 {

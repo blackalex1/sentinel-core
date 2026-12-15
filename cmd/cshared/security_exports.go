@@ -46,6 +46,13 @@ func SentinelValidateSecurityConfig(configJSON *C.char) *C.char {
 	return C.CString(`{"valid": true}`)
 }
 
+//export SentinelValidateRuleOrConfig
+func SentinelValidateRuleOrConfig(ruleOrConfig *C.char) *C.char {
+	valid, msg := security.ValidateRuleOrConfig(safeGoString(ruleOrConfig))
+	resp, _ := json.Marshal(map[string]any{"valid": valid, "message": msg})
+	return C.CString(string(resp))
+}
+
 //export SentinelAuditConnection
 func SentinelAuditConnection(reqJSON *C.char) *C.char {
 	goJSON := safeGoString(reqJSON)

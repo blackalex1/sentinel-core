@@ -95,7 +95,7 @@ func (c *Compiler) Compile(spec *ast.ConfigSpec) (string, []matrix.NegotiationWa
 			"settings": map[string]interface{}{"address": "127.0.0.1"},
 		})
 	}
-	outboundsList = appendDefaultOutbounds(outboundsList, len(spec.ServerInbounds) > 0)
+	outboundsList = appendDefaultOutbounds(outboundsList, spec)
 
 	routingCfg := routing.Finalize(spec, bridgeRoutingRules, balancers, backupOutboundMap)
 	configObj := map[string]interface{}{
@@ -346,7 +346,8 @@ func buildInitialOutbounds(primaryOutbound map[string]interface{}, chainOutbound
 	return list
 }
 
-func appendDefaultOutbounds(outboundsList []map[string]interface{}, hasServerInbounds bool) []map[string]interface{} {
+func appendDefaultOutbounds(outboundsList []map[string]interface{}, spec *ast.ConfigSpec) []map[string]interface{} {
+	hasServerInbounds := spec != nil && len(spec.ServerInbounds) > 0
 	present := make(map[string]bool, len(outboundsList))
 	for _, ob := range outboundsList {
 		if t, _ := ob["tag"].(string); t != "" {
@@ -357,7 +358,20 @@ func appendDefaultOutbounds(outboundsList []map[string]interface{}, hasServerInb
 		outboundsList = append(outboundsList, map[string]interface{}{"protocol": "dns", "tag": "dns-out"})
 	}
 	if !present["direct"] {
-		outboundsList = append(outboundsList, map[string]interface{}{"protocol": "freedom", "tag": "direct"})
+		directOut := map[string]interface{}{"protocol": "freedom", "tag": "direct"}
+		if spec != nil && spec.ClientInbound != nil {
+			if st := strings.TrimSpace(spec.ClientInbound.DirectSendThrough); st != "" {
+				directOut["sendThrough"] = st
+			}
+			if ifName := strings.TrimSpace(spec.ClientInbound.DirectInterface); ifName != "" {
+				directOut["streamSettings"] = map[string]interface{}{
+					"sockopt": map[string]interface{}{
+						"interface": ifName,
+					},
+				}
+			}
+		}
+		outboundsList = append(outboundsList, directOut)
 	}
 	if !present["block"] {
 		outboundsList = append(outboundsList, map[string]interface{}{"protocol": "blackhole", "tag": "block"})
@@ -401,6 +415,9 @@ func buildLogConfig(spec *ast.ConfigSpec) map[string]interface{} {
 		}
 	} else if spec.LogPath != "" {
 		logMap["error"] = spec.LogPath
+	}
+	if spec.DNSLog {
+		logMap["dnsLog"] = true
 	}
 	return logMap
 }

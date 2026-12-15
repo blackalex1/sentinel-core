@@ -173,8 +173,8 @@ func TestValidateInboundAndOutbound(t *testing.T) {
 		t.Fatalf("expected SNI error on TLS outbound, got: %+v", resOut)
 	}
 
-	freeP, err := PickFreePort(PickFreePortRequest{PanelPort: 2053})
-	if err != nil || freeP < 20000 || freeP > 65535 {
+	freeP, err := PickFreePort(PickFreePortRequest{PanelPort: 2053, ExcludePorts: []int{20000, 20001}})
+	if err != nil || freeP < 20000 || freeP > 65535 || freeP == 20000 || freeP == 20001 {
 		t.Fatalf("PickFreePort failed: port=%d err=%v", freeP, err)
 	}
 }

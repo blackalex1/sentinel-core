@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/blackalex1/sentinel-core/pkg/sysproc"
 )
 
 // LogLineCallback is a function invoked for every ingested log line.
@@ -118,6 +120,7 @@ func (t *LogTailer) runCommand(ctx context.Context) {
 	}
 	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.CommandContext(ctx, cleanSource, t.cmdArgs...)
+	sysproc.HideWindow(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return

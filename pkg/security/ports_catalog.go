@@ -35,6 +35,17 @@ var defaultPortCatalog = []struct {
 	{5353, "UDP", "SEC_PORT_5353_NAME", "SEC_PORT_5353_RISK", "medium", false, "network_discovery"},
 	{5900, "TCP", "SEC_PORT_5900_NAME", "SEC_PORT_5900_RISK", "high", false, "remote_access"},
 	{5355, "UDP", "SEC_PORT_5355_NAME", "SEC_PORT_5355_RISK", "high", false, "network_discovery"},
+	{21, "TCP", "SEC_PORT_21_NAME", "SEC_PORT_21_RISK", "high", false, "file_sharing"},
+	{25, "TCP", "SEC_PORT_25_NAME", "SEC_PORT_25_RISK", "medium", false, "mail"},
+	{53, "UDP", "SEC_PORT_53_NAME", "SEC_PORT_53_RISK", "high", false, "network_discovery"},
+	{80, "TCP", "SEC_PORT_80_NAME", "SEC_PORT_80_RISK", "medium", false, "web"},
+	{110, "TCP", "SEC_PORT_110_NAME", "SEC_PORT_110_RISK", "medium", false, "mail"},
+	{143, "TCP", "SEC_PORT_143_NAME", "SEC_PORT_143_RISK", "medium", false, "mail"},
+	{443, "TCP", "SEC_PORT_443_NAME", "SEC_PORT_443_RISK", "medium", false, "web"},
+	{853, "TCP", "SEC_PORT_853_NAME", "SEC_PORT_853_RISK", "medium", false, "network_discovery"},
+	{3306, "TCP", "SEC_PORT_3306_NAME", "SEC_PORT_3306_RISK", "high", false, "database"},
+	{6379, "TCP", "SEC_PORT_6379_NAME", "SEC_PORT_6379_RISK", "high", false, "database"},
+	{27017, "TCP", "SEC_PORT_27017_NAME", "SEC_PORT_27017_RISK", "high", false, "database"},
 }
 
 // GetPortShieldCatalog returns the localized catalog of sensitive ports.

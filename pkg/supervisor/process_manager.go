@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/blackalex1/sentinel-core/pkg/i18n"
+	"github.com/blackalex1/sentinel-core/pkg/sysproc"
 )
 
 // ProcessManager manages child processes of proxy engines.
@@ -151,6 +152,7 @@ func (pm *ProcessManager) StartCore(coreName, binPath, configPath string) error 
 	// Track process completion in background
 	go func(name string, proc *exec.Cmd, stopTail chan struct{}) {
 		err := proc.Wait()
+		releaseProcessCleanup(proc)
 		close(stopTail)
 		isCurrent := false
 		pm.mu.Lock()
@@ -292,8 +294,13 @@ func (pm *ProcessManager) StopCore(coreName string) error {
 	if !killedTracked && allowedCores[normName] {
 		binBase := getBinBaseName(normName)
 		if runtime.GOOS == "windows" {
-			_ = exec.Command("taskkill", "/F", "/IM", binBase+".exe").Run()
-			_ = exec.Command("taskkill", "/F", "/IM", binBase+"-windows-*.exe").Run()
+			killCmd := exec.Command("taskkill", "/F", "/IM", binBase+".exe")
+			sysproc.HideWindow(killCmd)
+			_ = killCmd.Run()
+
+			killGlobCmd := exec.Command("taskkill", "/F", "/IM", binBase+"-windows-*.exe")
+			sysproc.HideWindow(killGlobCmd)
+			_ = killGlobCmd.Run()
 		} else {
 			_ = exec.Command("pkill", "-9", "-x", binBase).Run()
 		}
@@ -356,7 +363,9 @@ func (pm *ProcessManager) IsRunning(coreName string) bool {
 
 	binBase := getBinBaseName(normName)
 	if runtime.GOOS == "windows" {
-		out, err := exec.Command("tasklist").Output()
+		listCmd := exec.Command("tasklist")
+		sysproc.HideWindow(listCmd)
+		out, err := listCmd.Output()
 		if err == nil {
 			outStr := strings.ToLower(string(out))
 			baseLower := strings.ToLower(binBase)
@@ -423,6 +432,7 @@ func (pm *ProcessManager) ValidateCoreConfig(coreName, binPath, configPath strin
 
 	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.CommandContext(ctx, cleanBin, args...)
+	sysproc.HideWindow(cmd)
 	cmd.Dir = workDir
 	cmd.Env = append(os.Environ(),
 		"XRAY_LOCATION_ASSET="+binDir,

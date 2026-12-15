@@ -17,21 +17,31 @@ var DefaultMirrors = []string{
 	"https://ghfast.top/",
 }
 
+// ReleaseAsset describes a single downloadable asset attached to a GitHub release.
+type ReleaseAsset struct {
+	Name        string `json:"name"`
+	DownloadURL string `json:"download_url"`
+	Size        int64  `json:"size"`
+	ABI         string `json:"abi,omitempty"`
+	SHA256      string `json:"sha256,omitempty"`
+}
+
 // ReleaseEntry represents a single GitHub release item normalized for the UI and updaters.
 type ReleaseEntry struct {
-	Tag          string `json:"tag"`
-	Name         string `json:"name"`
-	DownloadURL  string `json:"download_url,omitempty"`
-	Prerelease   bool   `json:"prerelease"`
-	IsPrerelease bool   `json:"is_prerelease"`
-	PublishedAt  string `json:"published_at,omitempty"`
-	Body         string `json:"body,omitempty"`
-	HTMLURL      string `json:"html_url,omitempty"`
+	Tag          string         `json:"tag"`
+	Name         string         `json:"name"`
+	DownloadURL  string         `json:"download_url,omitempty"`
+	Prerelease   bool           `json:"prerelease"`
+	IsPrerelease bool           `json:"is_prerelease"`
+	PublishedAt  string         `json:"published_at,omitempty"`
+	Body         string         `json:"body,omitempty"`
+	HTMLURL      string         `json:"html_url,omitempty"`
+	Assets       []ReleaseAsset `json:"assets,omitempty"`
 }
 
 // ListReleasesRequest configures fetching GitHub releases for a target component.
 type ListReleasesRequest struct {
-	Target            string `json:"target"` // xray | sing-box | hysteria2 | sentinel-core | sentinel-panel
+	Target            string `json:"target"` // xray | sing-box | hysteria2 | sentinel-core | sentinel-panel | sentinel-mobile
 	Channel           string `json:"channel,omitempty"`
 	IncludePrerelease bool   `json:"includePrerelease,omitempty"`
 	Limit             int    `json:"limit,omitempty"`
@@ -41,7 +51,7 @@ type ListReleasesRequest struct {
 
 // ReleaseCheckRequest configures checking installed vs latest release for a target.
 type ReleaseCheckRequest struct {
-	Target         string `json:"target"` // sentinel-core | sentinel-panel
+	Target         string `json:"target"` // sentinel-core | sentinel-panel | sentinel-mobile
 	Channel        string `json:"channel,omitempty"`
 	CurrentVersion string `json:"currentVersion,omitempty"`
 	LoadedVersion  string `json:"loadedVersion,omitempty"`
@@ -77,6 +87,7 @@ type DownloadArtifactRequest struct {
 	BinDir      string `json:"binDir"`
 	Version     string `json:"version,omitempty"`
 	DownloadURL string `json:"downloadUrl,omitempty"`
+	SHA256      string `json:"sha256,omitempty"`
 	Channel     string `json:"channel,omitempty"`
 	ProxyURL    string `json:"proxyUrl,omitempty"`
 	Force       bool   `json:"force,omitempty"`
@@ -85,12 +96,13 @@ type DownloadArtifactRequest struct {
 
 // DownloadArtifactResult returns the outcome of an artifact install operation.
 type DownloadArtifactResult struct {
-	Success bool   `json:"success"`
-	Version string `json:"version,omitempty"`
-	BinPath string `json:"binPath,omitempty"`
-	LibPath string `json:"libPath,omitempty"`
-	Message string `json:"msg,omitempty"`
-	Error   string `json:"error,omitempty"`
+	Success         bool   `json:"success"`
+	Version         string `json:"version,omitempty"`
+	BinPath         string `json:"binPath,omitempty"`
+	LibPath         string `json:"libPath,omitempty"`
+	RestartRequired bool   `json:"restart_required,omitempty"`
+	Message         string `json:"msg,omitempty"`
+	Error           string `json:"error,omitempty"`
 }
 
 // ProgressSnapshot captures live download/install progress for polling endpoints.
@@ -152,6 +164,8 @@ func NormalizeTarget(target string) string {
 		return "sentinel-core"
 	case "sentinel-panel", "panel", "sentinel_panel":
 		return "sentinel-panel"
+	case "sentinel-mobile", "mobile", "sentinel_mobile":
+		return "sentinel-mobile"
 	default:
 		return strings.ToLower(strings.TrimSpace(target))
 	}
@@ -160,7 +174,7 @@ func NormalizeTarget(target string) string {
 // PlatformStrings returns (osName, arch, libExt, exeExt) matching GitHub release assets.
 func PlatformStrings() (string, string, string, string) {
 	osName := runtime.GOOS
-	if osName != "windows" && osName != "darwin" {
+	if osName != "windows" && osName != "darwin" && osName != "android" {
 		osName = "linux"
 	}
 	arch := "amd64"
@@ -168,7 +182,15 @@ func PlatformStrings() (string, string, string, string) {
 	case "arm64":
 		arch = "arm64"
 	case "arm":
-		arch = "armv7"
+		if osName == "android" {
+			arch = "arm"
+		} else {
+			arch = "armv7"
+		}
+	case "amd64":
+		if osName == "android" {
+			arch = "x86_64"
+		}
 	case "386":
 		arch = "386"
 	}

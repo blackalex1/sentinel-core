@@ -2258,3 +2258,18 @@ func TestSessionTracker_GracefulStop(t *testing.T) {
 	// Second Stop call must be idempotent and return immediately
 	st.Stop()
 }
+
+func TestPrepareSingboxRulesDefaultStubs(t *testing.T) {
+	workDir := t.TempDir()
+	count := PrepareSingboxRules("", workDir, false)
+	if count != len(defaultSingboxRuleNames) {
+		t.Fatalf("expected %d stubs initialized, got %d", len(defaultSingboxRuleNames), count)
+	}
+	for _, name := range defaultSingboxRuleNames {
+		p := filepath.Join(workDir, "rules", name+".srs")
+		b, err := os.ReadFile(p)
+		if err != nil || !bytes.Equal(b, emptySrsStub) {
+			t.Fatalf("expected emptySrsStub at %s, err=%v", p, err)
+		}
+	}
+}

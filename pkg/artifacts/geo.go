@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -28,7 +27,7 @@ func validateGeoURL(raw string) error {
 	return nil
 }
 
-// DownloadGeoFiles downloads geoip.dat and geosite.dat safely into BinDir with atomic replacement.
+// DownloadGeoFiles downloads geoip.dat and geosite.dat safely into BinDir with SHA-256 verification and atomic replacement.
 func DownloadGeoFiles(req GeoDownloadRequest) GeoDownloadResult {
 	res := GeoDownloadResult{Errors: []string{}}
 	if strings.TrimSpace(req.BinDir) == "" {
@@ -57,47 +56,47 @@ func DownloadGeoFiles(req GeoDownloadRequest) GeoDownloadResult {
 			return false
 		}
 		destPath := filepath.Join(req.BinDir, destName)
-		tmpPath := filepath.Join(req.BinDir, destName+".tmp")
-		defer func() { _ = os.Remove(tmpPath) }()
+		tmpPath := filepath.Join(req.BinDir, "."+destName+".tmp")
+		shaPath := filepath.Join(req.BinDir, "."+destName+".sha256sum.tmp")
+		defer func() {
+			_ = os.Remove(tmpPath)
+			_ = os.Remove(shaPath)
+		}()
 
-		httpReq, err := http.NewRequest(http.MethodGet, rawURL, nil)
-		if err != nil {
-			res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", destName, err))
+		if ok, csErr := downloadToFileWithProgress(client, expandMirrorURLs(rawURL+".sha256sum"), shaPath, "", "Fetching checksum", destName+".sha256sum"); !ok {
+			res.Errors = append(res.Errors, fmt.Sprintf("%s: missing checksum file (%v)", destName, csErr))
 			return false
 		}
-		httpReq.Header.Set("User-Agent", defaultUserAgent)
-
-		resp, err := client.Do(httpReq)
+		shaBytes, err := os.ReadFile(shaPath)
 		if err != nil {
-			res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", destName, err))
+			res.Errors = append(res.Errors, fmt.Sprintf("%s: failed to read checksum file: %v", destName, err))
 			return false
 		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusOK {
-			res.Errors = append(res.Errors, fmt.Sprintf("%s: HTTP %d", destName, resp.StatusCode))
+		wantSHA := ParseDgstSHA256(string(shaBytes))
+		if wantSHA == "" {
+			res.Errors = append(res.Errors, fmt.Sprintf("%s: invalid or empty .sha256sum content", destName))
 			return false
 		}
 
-		out, err := os.Create(tmpPath)
-		if err != nil {
-			res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", destName, err))
+		if ok, dlErr := downloadToFileWithProgress(client, expandMirrorURLs(rawURL), tmpPath, "", "Downloading "+destName, destName); !ok {
+			res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", destName, dlErr))
 			return false
 		}
-		n, copyErr := io.Copy(out, resp.Body)
-		closeErr := out.Close()
-		if copyErr != nil || closeErr != nil {
-			errMsg := copyErr
-			if errMsg == nil {
-				errMsg = closeErr
+
+		info, err := os.Stat(tmpPath)
+		if err != nil || info.Size() < 1024 {
+			size := int64(0)
+			if info != nil {
+				size = info.Size()
 			}
-			res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", destName, errMsg))
+			res.Errors = append(res.Errors, fmt.Sprintf("%s: downloaded file too small (%d bytes)", destName, size))
 			return false
 		}
-		if n < 1024 {
-			res.Errors = append(res.Errors, fmt.Sprintf("%s: downloaded file too small (%d bytes)", destName, n))
+		if err := verifyFileSHA256(tmpPath, wantSHA, destName); err != nil {
+			res.Errors = append(res.Errors, err.Error())
 			return false
 		}
-		if err := os.Rename(tmpPath, destPath); err != nil {
+		if err := replaceFileAtomic(tmpPath, destPath); err != nil {
 			res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", destName, err))
 			return false
 		}

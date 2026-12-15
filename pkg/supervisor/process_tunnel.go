@@ -158,6 +158,7 @@ func StartDetachedTunnel(slotName, engineType, binPath, configPath, logPath stri
 
 	go func(slot string, ent *tunnelEntry, lf *os.File) {
 		_ = ent.cmd.Wait()
+		releaseProcessCleanup(ent.cmd)
 		if lf != nil {
 			pipeMu.Lock()
 			_ = lf.Close()

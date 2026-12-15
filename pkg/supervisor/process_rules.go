@@ -199,60 +199,8 @@ func prefetchRuleSets(configPath, binDir string) {
 		}
 
 		// Only download if it's currently a stub (<= 17 bytes) or missing
-		st, err := os.Stat(targetPath)
-		if err == nil && st.Size() > int64(len(emptySrsStub)) {
-			continue
-		}
-
-		baseFileName := filepath.Base(targetPath)
-		ruleTag := strings.TrimSuffix(baseFileName, ".srs")
-		isGeoIP := strings.HasPrefix(ruleTag, "geoip-")
-
-		var urlsToTry []string
-		if rs.URL != "" && isSafePrefetchURL(rs.URL) {
-			urlsToTry = append(urlsToTry, rs.URL)
-		}
-		if isGeoIP {
-			urlsToTry = append(urlsToTry, fmt.Sprintf(activeMirror.GeoipPattern, ruleTag))
-		} else {
-			urlsToTry = append(urlsToTry, fmt.Sprintf(activeMirror.GeositePattern, ruleTag))
-		}
-		for _, m := range sbrouting.DefaultMirrors {
-			var candidate string
-			if isGeoIP {
-				candidate = fmt.Sprintf(m.GeoipPattern, ruleTag)
-			} else {
-				candidate = fmt.Sprintf(m.GeositePattern, ruleTag)
-			}
-			urlsToTry = append(urlsToTry, candidate)
-		}
-
-		var downloadedContent []byte
-		for _, u := range urlsToTry {
-			if !isSafePrefetchURL(u) {
-				continue
-			}
-			resp, err := client.Get(u)
-			if err != nil || resp.StatusCode != http.StatusOK {
-				if resp != nil && resp.Body != nil {
-					_ = resp.Body.Close()
-				}
-				continue
-			}
-			content, err := io.ReadAll(resp.Body)
-			_ = resp.Body.Close()
-			if err == nil && len(content) > len(emptySrsStub) && len(content) > 4 && string(content[:3]) == "SRS" {
-				downloadedContent = content
-				break
-			}
-		}
-
-		if len(downloadedContent) > 0 {
-			_ = os.WriteFile(targetPath, downloadedContent, 0644)
-			log.Printf("[sentinel-core] %s", i18n.TGlobal("LOG_RULES_DOWNLOADED_SUCCESS", ruleTag, len(downloadedContent)))
-		} else {
+		if !prefetchSingleRuleSet(client, activeMirror, targetPath, rs.URL) {
 			hasMissingRules = true
-			log.Printf("[sentinel-core] %s", i18n.TGlobal("LOG_RULES_USING_SAFE_STUB", ruleTag))
 		}
 	}
 
@@ -278,4 +226,115 @@ func prefetchRuleSets(configPath, binDir string) {
 			}
 		}
 	}
+}
+
+func prefetchSingleRuleSet(client *http.Client, activeMirror sbrouting.RuleMirror, targetPath, customURL string) bool {
+	st, err := os.Stat(targetPath)
+	if err == nil && st.Size() > int64(len(emptySrsStub)) {
+		return true
+	}
+
+	baseFileName := filepath.Base(targetPath)
+	ruleTag := strings.TrimSuffix(baseFileName, ".srs")
+	isGeoIP := strings.HasPrefix(ruleTag, "geoip-")
+
+	var urlsToTry []string
+	if customURL != "" && isSafePrefetchURL(customURL) {
+		urlsToTry = append(urlsToTry, customURL)
+	}
+	if isGeoIP {
+		urlsToTry = append(urlsToTry, fmt.Sprintf(activeMirror.GeoipPattern, ruleTag))
+	} else {
+		urlsToTry = append(urlsToTry, fmt.Sprintf(activeMirror.GeositePattern, ruleTag))
+	}
+	for _, m := range sbrouting.DefaultMirrors {
+		if isGeoIP {
+			urlsToTry = append(urlsToTry, fmt.Sprintf(m.GeoipPattern, ruleTag))
+		} else {
+			urlsToTry = append(urlsToTry, fmt.Sprintf(m.GeositePattern, ruleTag))
+		}
+	}
+
+	for _, u := range urlsToTry {
+		if !isSafePrefetchURL(u) {
+			continue
+		}
+		resp, err := client.Get(u)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			if resp != nil && resp.Body != nil {
+				_ = resp.Body.Close()
+			}
+			continue
+		}
+		content, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err == nil && len(content) > len(emptySrsStub) && len(content) > 4 && string(content[:3]) == "SRS" {
+			_ = os.WriteFile(targetPath, content, 0644)
+			log.Printf("[sentinel-core] %s", i18n.TGlobal("LOG_RULES_DOWNLOADED_SUCCESS", ruleTag, len(content)))
+			return true
+		}
+	}
+
+	log.Printf("[sentinel-core] %s", i18n.TGlobal("LOG_RULES_USING_SAFE_STUB", ruleTag))
+	return false
+}
+
+var defaultSingboxRuleNames = []string{
+	"geosite-category-ru",
+	"geosite-vk",
+	"geosite-yandex",
+	"geosite-category-ads-all",
+	"geoip-ru",
+	"geosite-mailru",
+	"geosite-category-gov-ru",
+}
+
+// PrepareSingboxRules initializes valid .srs rule stubs for either a compiled Sing-box config or default rule set,
+// and optionally prefetches real rules asynchronously from configured mirrors.
+func PrepareSingboxRules(configPath, workDir string, prefetch bool) int {
+	cleanCfg := strings.TrimSpace(configPath)
+	resolvedWorkDir := strings.TrimSpace(workDir)
+	if resolvedWorkDir == "" && cleanCfg != "" {
+		resolvedWorkDir = resolveSingboxWorkDir(cleanCfg, "")
+	}
+
+	if cleanCfg != "" {
+		ensureSingboxRuleStubs(cleanCfg, resolvedWorkDir)
+		if prefetch {
+			go prefetchRuleSets(cleanCfg, resolvedWorkDir)
+		}
+		return 1
+	}
+
+	if resolvedWorkDir == "" {
+		return 0
+	}
+	rulesDir := resolvedWorkDir
+	if filepath.Base(rulesDir) != "rules" {
+		rulesDir = filepath.Join(rulesDir, "rules")
+	}
+	_ = os.MkdirAll(rulesDir, 0755)
+	count := 0
+	var targets []string
+	for _, name := range defaultSingboxRuleNames {
+		targetPath, ok := safeRulePath(name+".srs", rulesDir)
+		if !ok || targetPath == "" {
+			continue
+		}
+		if _, err := os.Stat(targetPath); os.IsNotExist(err) {
+			_ = os.WriteFile(targetPath, emptySrsStub, 0644)
+		}
+		targets = append(targets, targetPath)
+		count++
+	}
+	if prefetch && len(targets) > 0 {
+		go func(paths []string) {
+			client := &http.Client{Timeout: 10 * time.Second}
+			activeMirror := sbrouting.GetActiveRuleMirror()
+			for _, p := range paths {
+				prefetchSingleRuleSet(client, activeMirror, p, "")
+			}
+		}(targets)
+	}
+	return count
 }

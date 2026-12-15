@@ -25,6 +25,7 @@ type ConfigSpec struct {
 	LogPath         string             `json:"logPath,omitempty"`
 	AccessLog       string             `json:"accessLog,omitempty"`
 	ErrorLog        string             `json:"errorLog,omitempty"`
+	DNSLog          bool               `json:"dnsLog,omitempty"`
 	ClashAPIAddress string             `json:"clashApiAddress,omitempty"` // e.g. "127.0.0.1:9090"
 	WorkDir         string             `json:"workDir,omitempty"`         // Absolute runtime directory for cache.db and rules/*.srs
 	RawJSONConfig   string             `json:"rawJsonConfig,omitempty"`   // Full original JSON config from subscription provider

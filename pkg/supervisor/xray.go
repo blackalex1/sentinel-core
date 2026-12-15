@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/blackalex1/sentinel-core/pkg/sysproc"
 )
 
 // CheckXrayStatus checks if the Xray-core process is active.
@@ -74,6 +76,7 @@ func QueryXrayStats(statsAddr string) (map[string]ClientTraffic, error) {
 
 	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.CommandContext(ctx, xrayBin, "api", "statsquery", "--server="+statsAddr)
+	sysproc.HideWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		return result, err
@@ -222,6 +225,7 @@ func queryXrayInboundTags(xrayBin, apiAddr string) []string {
 
 	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.CommandContext(ctx, cleanBin, "api", "lsi", "--server="+apiAddr, "--isOnlyTags=true")
+	sysproc.HideWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		return defaults
@@ -309,6 +313,7 @@ func execXrayAPI(xrayPath, apiAddr, tag, email string) error {
 
 	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.CommandContext(ctx, cleanBin, "api", "rmu", "--server="+apiAddr, "-tag="+tag, email)
+	sysproc.HideWindow(cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("xray api rmu failed (tag=%s): %w: %s", tag, err, strings.TrimSpace(string(out)))

@@ -20,3 +20,7 @@ func hasAmbientCaps(_ *exec.Cmd) bool {
 func shouldRetryWithoutAmbientCaps(_ error) bool {
 	return false
 }
+
+func attachProcessCleanup(_ *exec.Cmd) {}
+
+func releaseProcessCleanup(_ *exec.Cmd) {}
