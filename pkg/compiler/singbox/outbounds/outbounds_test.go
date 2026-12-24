@@ -327,6 +327,24 @@ func TestCompileRaw_AllProtocolsTransportsTLSAndDialer(t *testing.T) {
 		out := CompileRaw(raw)
 		if out == nil || out["tag"] != raw["tag"] {
 			t.Errorf("CompileRaw failed for %v: got %+v", raw["tag"], out)
+			continue
+		}
+		if raw["tag"] == "raw-hy2" {
+			ports, _ := out["server_ports"].([]string)
+			obfsMap, _ := out["obfs"].(map[string]interface{})
+			tlsMap, _ := out["tls"].(map[string]interface{})
+			if len(ports) != 1 || ports[0] != "20000:30000" || out["server_port"] != nil {
+				t.Errorf("raw-hy2 server_ports mismatch: %+v", out)
+			}
+			if out["hop_interval"] != "30s" || out["up_mbps"] != 50 || out["down_mbps"] != 100 {
+				t.Errorf("raw-hy2 bandwidth/hopInterval mismatch: %+v", out)
+			}
+			if obfsMap == nil || obfsMap["type"] != "salamander" || obfsMap["password"] != "obpw" {
+				t.Errorf("raw-hy2 obfs mismatch: %+v", out)
+			}
+			if tlsMap == nil || tlsMap["enabled"] != true || tlsMap["server_name"] != "hy2.example.com" || tlsMap["insecure"] != nil {
+				t.Errorf("raw-hy2 tls mismatch: %+v", tlsMap)
+			}
 		}
 	}
 
@@ -530,5 +548,97 @@ func TestBuildWithTag_Hysteria2ShadowTLSTransportsAndFallbackWrappers(t *testing
 		t.Fatalf("expected tls map in raw hysteria2 outbound")
 	} else if pins, _ := rawTLS["certificate_public_key_sha256"].([]string); len(pins) != 1 || pins[0] != spkiB64 {
 		t.Errorf("expected raw compiler to prioritize valid SPKI pin over hex leaf pin, got %+v", rawTLS["certificate_public_key_sha256"])
+	}
+}
+
+func TestCompileRaw_Hysteria2ManualParamsBrutalAndNoRealityLeak(t *testing.T) {
+	// 1. Manual panel DB payload: single port=443 alongside portHopping, camelCase bandwidth/obfs,
+	// plus stale REALITY fields from UI protocol/engine switching.
+	rawManual := CompileRaw(map[string]interface{}{
+		"protocol": "hysteria2",
+		"tag":      "hy2-manual",
+		"settings": map[string]interface{}{
+			"server":       "hy2.manual.example.com",
+			"host":         "hy2.manual.example.com",
+			"port":         443,
+			"password":     "hy2-auth-secret",
+			"portHopping":  "40000-50000",
+			"hopInterval":  "45s",
+			"upMbps":       75,
+			"downMbps":     250,
+			"obfs":         "salamander",
+			"obfsPassword": "sal-password",
+			"sni":          "cdn.hy2.example.com",
+			"allowInsecure": false,
+		},
+		"streamSettings": map[string]interface{}{
+			"network":  "tcp",
+			"security": "reality",
+			"realitySettings": map[string]interface{}{
+				"serverName": "wrong.reality.example.com",
+				"publicKey":  "stale-pbk",
+				"shortId":    "abcd",
+				"spiderX":    "/",
+			},
+			"tlsSettings": map[string]interface{}{
+				"serverName":    "cdn.hy2.example.com",
+				"allowInsecure": false,
+			},
+		},
+	})
+	if rawManual["server_port"] != nil {
+		t.Fatalf("expected server_port omitted when portHopping is configured, got %+v", rawManual)
+	}
+	if ports, _ := rawManual["server_ports"].([]string); len(ports) != 1 || ports[0] != "40000:50000" {
+		t.Fatalf("expected server_ports=[40000:50000], got %+v", rawManual["server_ports"])
+	}
+	if rawManual["hop_interval"] != "45s" || rawManual["up_mbps"] != 75 || rawManual["down_mbps"] != 250 {
+		t.Fatalf("unexpected bandwidth/hop_interval in compiled HY2: %+v", rawManual)
+	}
+	if obfs, _ := rawManual["obfs"].(map[string]interface{}); obfs["type"] != "salamander" || obfs["password"] != "sal-password" {
+		t.Fatalf("expected salamander obfs preserved, got %+v", rawManual["obfs"])
+	}
+	tlsMap, _ := rawManual["tls"].(map[string]interface{})
+	if tlsMap == nil || tlsMap["enabled"] != true || tlsMap["server_name"] != "cdn.hy2.example.com" || tlsMap["insecure"] != nil || tlsMap["reality"] != nil || tlsMap["utls"] != nil {
+		t.Fatalf("expected clean TLS without insecure/reality/utls, got %+v", tlsMap)
+	}
+
+	// 2. brutalUp/brutalDown fallback when upMbps/downMbps are not provided, and upMbps precedence when both exist.
+	rawBrutal := CompileRaw(map[string]interface{}{
+		"protocol": "hysteria2",
+		"tag":      "hy2-brutal",
+		"settings": map[string]interface{}{
+			"server":     "hy2.brutal.example.com",
+			"port":       443,
+			"password":   "pw",
+			"brutalUp":   "60 mbps",
+			"brutalDown": "180 mbps",
+		},
+	})
+	if rawBrutal["up_mbps"] != 60 || rawBrutal["down_mbps"] != 180 {
+		t.Fatalf("expected brutalUp/brutalDown fallback to up_mbps=60 down_mbps=180, got %+v", rawBrutal)
+	}
+
+	// 3. buildHysteria2Outbound ignores stale Security="reality" and uses QuicBrutalUp/Down fallback.
+	hyAst, err := buildHysteria2Outbound("hy2-ast-noreality", &ast.ServerProfile{
+		Protocol:       ast.ProtoHysteria2,
+		Address:        "hy2.ast.example.com",
+		Port:           443,
+		Password:       "pw",
+		Security:       ast.SecurityReality,
+		PublicKey:      "stale-pbk",
+		ShortID:        "1234",
+		SNI:            "hy2.ast.example.com",
+		QuicBrutalUp:   "90 mbps",
+		QuicBrutalDown: "300 mbps",
+	})
+	if err != nil {
+		t.Fatalf("buildHysteria2Outbound failed: %v", err)
+	}
+	if hyAst["up_mbps"] != 90 || hyAst["down_mbps"] != 300 {
+		t.Fatalf("expected QuicBrutal fallback up_mbps=90 down_mbps=300, got %+v", hyAst)
+	}
+	if astTLS, _ := hyAst["tls"].(map[string]interface{}); astTLS == nil || astTLS["reality"] != nil || astTLS["utls"] != nil || astTLS["server_name"] != "hy2.ast.example.com" {
+		t.Fatalf("expected clean TLS on AST HY2 outbound without reality/utls, got %+v", astTLS)
 	}
 }

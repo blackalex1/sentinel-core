@@ -5,31 +5,9 @@ import (
 	"strings"
 
 	"github.com/blackalex1/sentinel-core/pkg/ast"
+	shared "github.com/blackalex1/sentinel-core/pkg/common"
 	"github.com/blackalex1/sentinel-core/pkg/compiler/singbox/common"
 )
-
-// isHexLeafCertSHA256 reports whether pin is a 64-char hex (or colon-separated) leaf certificate SHA-256 fingerprint.
-// Sing-box certificate_public_key_sha256 compares base64-encoded SubjectPublicKeyInfo (SPKI) hashes, never leaf DER hex.
-func isHexLeafCertSHA256(pin string) bool {
-	clean := strings.Map(func(r rune) rune {
-		switch r {
-		case ':', '-', ' ', '\t':
-			return -1
-		default:
-			return r
-		}
-	}, strings.TrimSpace(pin))
-	if len(clean) != 64 {
-		return false
-	}
-	for i := 0; i < len(clean); i++ {
-		c := clean[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
-			return false
-		}
-	}
-	return true
-}
 
 func filterSingboxSPKIPins(pins []string) []string {
 	if len(pins) == 0 {
@@ -38,7 +16,7 @@ func filterSingboxSPKIPins(pins []string) []string {
 	var valid []string
 	for _, p := range pins {
 		tr := strings.TrimSpace(p)
-		if tr == "" || isHexLeafCertSHA256(tr) {
+		if tr == "" || shared.IsHexSHA256Pin(tr) {
 			continue
 		}
 		valid = append(valid, tr)
@@ -305,64 +283,90 @@ func applyRawTLS(out, tsMap map[string]interface{}, defaultServerName string) {
 }
 
 func hydrateRawServerProfileTLS(node *ast.ServerProfile, sMap, tsMap map[string]interface{}) {
-	if sMap != nil {
-		if sni := common.FirstMapStr(sMap, "sni", "server_name"); sni != "" {
+	if node == nil {
+		return
+	}
+	var tlsSet, hystSet map[string]interface{}
+	if tsMap != nil {
+		tlsSet = common.ParseMapOrJSON(common.FirstMapVal(tsMap, "tlsSettings", "tls_settings"))
+		hystSet = common.ParseMapOrJSON(common.FirstMapVal(tsMap, "hysteriaSettings", "hysteria"))
+	}
+
+	readTLSMap := func(m map[string]interface{}) {
+		if len(m) == 0 {
+			return
+		}
+		if sni := common.FirstMapStr(m, "serverName", "server_name", "sni"); sni != "" {
 			node.SNI = sni
 		}
-		if b, ok := common.ParseBoolValue(common.FirstMapVal(sMap, "allowInsecure", "insecure")); ok && b {
-			node.Insecure = true
+		if b, ok := common.ParseBoolValue(common.FirstMapVal(m, "allowInsecure", "insecure")); ok {
+			node.Insecure = b
 		}
-		if b, ok := common.ParseBoolValue(common.FirstMapVal(sMap, "disableSni", "disable_sni")); ok && b {
+		if b, ok := common.ParseBoolValue(common.FirstMapVal(m, "disableSni", "disable_sni")); ok && b {
 			node.DisableSNI = true
 		}
-		if fp := common.FirstMapStr(sMap, "fingerprint", "fp"); fp != "" {
+		if fp := common.FirstMapStr(m, "fingerprint", "fp"); fp != "" {
 			node.Fingerprint = fp
 		}
-		if pin := common.FirstMapStr(sMap, "pinnedPeerCertSha256", "certificate_public_key_sha256"); pin != "" {
+		if alpn := common.ExtractStringList(m["alpn"]); len(alpn) > 0 {
+			node.ALPN = alpn
+		}
+		if pin := common.FirstMapStr(m, "pinnedPeerCertSha256", "pinned_peer_cert_sha256", "pinSHA256", "pin_sha256", "certificate_public_key_sha256", "certificatePublicKeySha256"); pin != "" {
 			node.PinnedPeerCertSha256 = pin
 		}
-		if ech := common.FirstMapStr(sMap, "echConfigList", "ech_config"); ech != "" {
+		if spki := filterSingboxSPKIPins(common.ExtractStringList(common.FirstMapVal(m, "certificatePublicKeySha256", "certificate_public_key_sha256"))); len(spki) > 0 {
+			if node.Extra == nil {
+				node.Extra = map[string]interface{}{}
+			}
+			node.Extra["certificatePublicKeySha256"] = spki
+		}
+		if ech := common.FirstMapStr(m, "echConfigList", "ech_config"); ech != "" {
 			node.ECHConfigList = ech
 		}
-	}
-	if tsMap != nil {
-		if tlsSet := common.ParseMapOrJSON(tsMap["tlsSettings"]); len(tlsSet) > 0 {
-			if sni := common.FirstMapStr(tlsSet, "serverName", "server_name"); sni != "" {
-				node.SNI = sni
+		if eq := common.FirstMapStr(m, "echQueryServerName", "ech_query_server_name", "query_server_name"); eq != "" {
+			if node.Extra == nil {
+				node.Extra = map[string]interface{}{}
 			}
-			if b, ok := common.ParseBoolValue(common.FirstMapVal(tlsSet, "allowInsecure", "insecure")); ok && b {
-				node.Insecure = true
-			}
-			if b, ok := common.ParseBoolValue(common.FirstMapVal(tlsSet, "disableSni", "disable_sni")); ok && b {
-				node.DisableSNI = true
-			}
-			if fp := common.FirstMapStr(tlsSet, "fingerprint", "fp"); fp != "" {
-				node.Fingerprint = fp
-			}
-			if alpn := common.ExtractStringList(tlsSet["alpn"]); len(alpn) > 0 {
-				node.ALPN = alpn
-			}
-			if pin := common.FirstMapStr(tlsSet, "pinnedPeerCertSha256", "certificate_public_key_sha256"); pin != "" {
-				node.PinnedPeerCertSha256 = pin
-			}
-			if ech := common.FirstMapStr(tlsSet, "echConfigList", "ech_config"); ech != "" {
-				node.ECHConfigList = ech
-			}
-			if b, ok := common.ParseBoolValue(tlsSet["fragment"]); ok && b {
-				node.TLSFragment = true
-			}
-			if ffd := common.FirstMapStr(tlsSet, "fragmentFallbackDelay", "fragment_fallback_delay"); ffd != "" {
-				node.TLSFragmentFallbackDelay = ffd
-			}
-			if b, ok := common.ParseBoolValue(common.FirstMapVal(tlsSet, "recordFragment", "record_fragment")); ok && b {
-				node.TLSRecordFragment = true
-			}
-			if mv := common.FirstMapStr(tlsSet, "minVersion", "min_version"); mv != "" {
-				node.MinVersion = mv
-			}
-			if mv := common.FirstMapStr(tlsSet, "maxVersion", "max_version"); mv != "" {
-				node.MaxVersion = mv
-			}
+			node.Extra["echQueryServerName"] = eq
+		}
+		if b, ok := common.ParseBoolValue(m["fragment"]); ok && b {
+			node.TLSFragment = true
+		}
+		if ffd := common.FirstMapStr(m, "fragmentFallbackDelay", "fragment_fallback_delay"); ffd != "" {
+			node.TLSFragmentFallbackDelay = ffd
+		}
+		if b, ok := common.ParseBoolValue(common.FirstMapVal(m, "recordFragment", "record_fragment")); ok && b {
+			node.TLSRecordFragment = true
+		}
+		if sp := common.FirstMapStr(m, "spoof"); sp != "" {
+			node.TLSSpoof = sp
+		}
+		if sm := common.FirstMapStr(m, "spoofMethod", "spoof_method"); sm != "" {
+			node.TLSSpoofMethod = sm
+		}
+		if mv := common.FirstMapStr(m, "minVersion", "min_version"); mv != "" {
+			node.MinVersion = mv
+		}
+		if mv := common.FirstMapStr(m, "maxVersion", "max_version"); mv != "" {
+			node.MaxVersion = mv
+		}
+		if cs := common.ExtractStringList(common.FirstMapVal(m, "cipherSuites", "cipher_suites")); len(cs) > 0 {
+			node.CipherSuites = strings.Join(cs, ",")
+		}
+		if curves := common.ExtractStringList(common.FirstMapVal(m, "curvePreferences", "curve_preferences", "curves")); len(curves) > 0 {
+			node.Curves = curves
+		}
+		if ccp := common.FirstMapStr(m, "clientCertificatePath", "client_certificate_path"); ccp != "" {
+			node.ClientCertificatePath = ccp
+		}
+		if ckp := common.FirstMapStr(m, "clientKeyPath", "client_key_path"); ckp != "" {
+			node.ClientKeyPath = ckp
 		}
 	}
+
+	// Lowest-to-highest precedence: settings -> hysteriaSettings -> streamSettings -> tlsSettings
+	readTLSMap(sMap)
+	readTLSMap(hystSet)
+	readTLSMap(tsMap)
+	readTLSMap(tlsSet)
 }

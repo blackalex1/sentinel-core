@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/blackalex1/sentinel-core/pkg/common"
 )
 
 func validateGeoURL(raw string) error {
@@ -96,7 +98,7 @@ func DownloadGeoFiles(req GeoDownloadRequest) GeoDownloadResult {
 			res.Errors = append(res.Errors, err.Error())
 			return false
 		}
-		if err := replaceFileAtomic(tmpPath, destPath); err != nil {
+		if err := common.ReplaceFileAtomic(tmpPath, destPath); err != nil {
 			res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", destName, err))
 			return false
 		}

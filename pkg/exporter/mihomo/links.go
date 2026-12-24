@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/blackalex1/sentinel-core/pkg/ast"
+	"github.com/blackalex1/sentinel-core/pkg/common"
 	"github.com/blackalex1/sentinel-core/pkg/parser"
 )
 
@@ -171,7 +172,7 @@ func buildTUICLinkProfile(ctx shareContext) *ast.ServerProfile {
 		Insecure:          toBool(ts["allowInsecure"]) || toBool(ts["insecure"]),
 		DisableSNI:        toBool(ts["disableSni"]) || toBool(ts["disable_sni"]),
 		ZeroRTTHandshake:  toBool(ctx.settings["zeroRttHandshake"]) || toBool(ctx.settings["zero_rtt_handshake"]),
-		ALPN:              parseStrList(firstNonEmptyVal(ts["alpn"], ctx.settings["alpn"])),
+		ALPN:              parseStrList(common.FirstNonEmptyAny(ts["alpn"], ctx.settings["alpn"])),
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/blackalex1/sentinel-core/pkg/common"
 	"github.com/blackalex1/sentinel-core/pkg/i18n"
 )
 
@@ -229,17 +230,17 @@ func (c *Controller) getActiveClashAddrAndSecret() (string, string) {
 			return normalizeClashAddrHost(clashAddr), clashSecret
 		}
 		_, diskSecret := readClashSettingsFromConfigs()
-		return normalizeClashAddrHost(clashAddr), firstNonEmpty(clashSecret, diskSecret)
+		return normalizeClashAddrHost(clashAddr), common.FirstNonEmpty(clashSecret, diskSecret)
 	}
 
 	diskAddr, diskSecret := readClashSettingsFromConfigs()
 	if diskAddr != "" {
-		return diskAddr, firstNonEmpty(clashSecret, diskSecret)
+		return diskAddr, common.FirstNonEmpty(clashSecret, diskSecret)
 	}
 	if clashAddr != "" {
-		return normalizeClashAddrHost(clashAddr), firstNonEmpty(clashSecret, diskSecret)
+		return normalizeClashAddrHost(clashAddr), common.FirstNonEmpty(clashSecret, diskSecret)
 	}
-	return "127.0.0.1:9090", firstNonEmpty(clashSecret, diskSecret)
+	return "127.0.0.1:9090", common.FirstNonEmpty(clashSecret, diskSecret)
 }
 
 func (c *Controller) getActiveClashAddr() string {
@@ -355,59 +356,27 @@ func (c *Controller) GetUnifiedTraffic() (map[string]ClientTraffic, error) {
 	clashAddr, clashSecret := c.getActiveClashAddrAndSecret()
 	hyPorts := c.getActiveHysteriaPorts()
 
-	aggregated := make(map[string]ClientTraffic)
+	var sources []map[string]ClientTraffic
 
 	// 1. Sing-box
-	if sbTraffic, err := FetchSingBoxTrafficWithSecret(clashAddr, clashSecret); err == nil {
-		for email, t := range sbTraffic {
-			aggregated[email] = t
-		}
+	if sbTraffic, err := FetchSingBoxTrafficWithSecret(clashAddr, clashSecret); err == nil && len(sbTraffic) > 0 {
+		sources = append(sources, sbTraffic)
 	}
 
 	// 2. Hysteria 2 (iterate all ports)
 	for _, port := range hyPorts {
-		if hyTraffic, err := FetchHysteriaTraffic(port); err == nil {
-			for email, t := range hyTraffic {
-				entry := aggregated[email]
-				entry.Email = email
-				entry.UpBytes += t.UpBytes
-				entry.DownBytes += t.DownBytes
-				entry.Connections += t.Connections
-				if t.Online {
-					entry.Online = true
-				}
-				for _, ip := range t.ActiveIPs {
-					if !containsString(entry.ActiveIPs, ip) {
-						entry.ActiveIPs = append(entry.ActiveIPs, ip)
-					}
-				}
-				aggregated[email] = entry
-			}
+		if hyTraffic, err := FetchHysteriaTraffic(port); err == nil && len(hyTraffic) > 0 {
+			sources = append(sources, hyTraffic)
 		}
 	}
 
 	// 3. Xray
 	xrayAddr := c.getActiveXrayAddr()
-	if xrTraffic, err := FetchXrayTraffic(xrayAddr); err == nil {
-		for email, t := range xrTraffic {
-			entry := aggregated[email]
-			entry.Email = email
-			entry.UpBytes += t.UpBytes
-			entry.DownBytes += t.DownBytes
-			entry.Connections += t.Connections
-			if t.Online {
-				entry.Online = true
-			}
-			for _, ip := range t.ActiveIPs {
-				if !containsString(entry.ActiveIPs, ip) {
-					entry.ActiveIPs = append(entry.ActiveIPs, ip)
-				}
-			}
-			aggregated[email] = entry
-		}
+	if xrTraffic, err := FetchXrayTraffic(xrayAddr); err == nil && len(xrTraffic) > 0 {
+		sources = append(sources, xrTraffic)
 	}
 
-	return aggregated, nil
+	return AggregateTraffic(sources...), nil
 }
 
 // KickClient terminates sessions for a given client email across all cores
@@ -549,19 +518,7 @@ func (c *Controller) GetRealtimeTraffic(clashAddr string) RealtimeTrafficStats {
 }
 
 func closeQuietly(c io.Closer) {
-	if c == nil {
-		return
-	}
-	if err := c.Close(); err != nil {
+	common.CloseWithLog(c, func(err error) {
 		log.Printf("[sentinel-core] %s", i18n.TGlobal("LOG_SUPERVISOR_CLOSE_ERR", err))
-	}
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
+	})
 }

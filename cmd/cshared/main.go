@@ -5,26 +5,18 @@ package main
 */
 import "C"
 import (
-	"encoding/hex"
-	"strings"
 	"unsafe"
 
 	"github.com/blackalex1/sentinel-core/pkg/adapter"
 )
 
-var Version = "0.0.30"
+var Version = "0.0.31"
 
 func safeGoString(s *C.char) string {
 	if s == nil {
 		return ""
 	}
 	return C.GoString(s)
-}
-
-func hexDecode(s string) ([]byte, error) {
-	s = strings.TrimPrefix(s, "0x")
-	s = strings.ReplaceAll(s, " ", "")
-	return hex.DecodeString(s)
 }
 
 //export SentinelGetEngineVersion

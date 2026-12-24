@@ -82,11 +82,51 @@ func TestSSHParser_FailedAuthAndSudo(t *testing.T) {
 		t.Fatalf("expected failed auth for admin, got: %+v", evFail)
 	}
 
-	// 2. Sudo execution
+	// 2. Sudo execution (classic syslog format)
 	sudoLine := "Aug 16 01:32:00 server sudo:   ubuntu : TTY=pts/0 ; PWD=/home/ubuntu ; USER=root ; COMMAND=/bin/systemctl restart sing-box"
 	evSudo, okSudo := ParseAuthLine(sudoLine)
-	if !okSudo || evSudo.Type != EventSudoExec || evSudo.User != "ubuntu" || evSudo.RunAs != "root" {
+	if !okSudo || evSudo.Type != EventSudoExec || evSudo.User != "ubuntu" || evSudo.RunAs != "root" || evSudo.Reason != "" {
 		t.Fatalf("expected sudo event, got: %+v", evSudo)
+	}
+
+	// 3. Sudo execution with [PID] (journalctl format) and without TTY
+	sudoPidLine := "Dec 17 21:00:00 vps1 sudo[12345]:  ansible : PWD=/home/ansible ; USER=root ; COMMAND=/usr/bin/apt-get update"
+	evSudoPid, okSudoPid := ParseAuthLine(sudoPidLine)
+	if !okSudoPid || evSudoPid.Type != EventSudoExec || evSudoPid.User != "ansible" || evSudoPid.RunAs != "root" || evSudoPid.Command != "/usr/bin/apt-get update" {
+		t.Fatalf("expected sudo[PID] event, got: %+v", evSudoPid)
+	}
+
+	// 4. Sudoedit and denied sudo attempt
+	sudoDeniedLine := "Dec 17 21:01:00 vps1 sudo[999]:   mallory : user NOT in sudoers ; TTY=pts/0 ; PWD=/home/mallory ; USER=root ; COMMAND=/bin/su"
+	evDenied, okDenied := ParseAuthLine(sudoDeniedLine)
+	if !okDenied || evDenied.Type != EventSudoExec || evDenied.User != "mallory" || evDenied.Reason != "user NOT in sudoers" {
+		t.Fatalf("expected denied sudo event, got: %+v", evDenied)
+	}
+
+	sudoeditLine := "Dec 17 21:02:00 vps1 sudoedit[42]:   alex : TTY=pts/0 ; PWD=/home/alex ; USER=root ; COMMAND=/etc/nginx/nginx.conf"
+	evEdit, okEdit := ParseAuthLine(sudoeditLine)
+	if !okEdit || evEdit.Type != EventSudoExec || evEdit.User != "alex" || evEdit.Command != "/etc/nginx/nginx.conf" {
+		t.Fatalf("expected sudoedit event, got: %+v", evEdit)
+	}
+
+	// 5. PAM sudo authentication failure without COMMAND=
+	sudoPamLine := "Dec 20 17:00:00 vps1 sudo[1234]: pam_unix(sudo:auth): authentication failure; logname=ubuntu uid=1000 euid=0 tty=/dev/pts/0 ruser=ubuntu rhost=  user=ubuntu"
+	evPam, okPam := ParseAuthLine(sudoPamLine)
+	if !okPam || evPam.Type != EventSudoExec || evPam.User != "ubuntu" || evPam.Reason != "authentication failure" || evPam.Command != "(PAM authentication)" {
+		t.Fatalf("expected PAM sudo auth failure event, got: %+v", evPam)
+	}
+
+	// 6. FAILED SU and doas escalation attempts
+	suFailLine := "Dec 20 17:01:00 pve1 su[555]: FAILED SU (to root) bob on pts/1"
+	evSu, okSu := ParseAuthLine(suFailLine)
+	if !okSu || evSu.Type != EventSudoExec || evSu.User != "bob" || evSu.RunAs != "root" || evSu.Reason != "authentication failure" {
+		t.Fatalf("expected FAILED SU event, got: %+v", evSu)
+	}
+
+	doasLine := "Dec 20 17:02:00 vps1 doas[777]: alice ran command /usr/bin/id as root from /home/alice"
+	evDoas, okDoas := ParseAuthLine(doasLine)
+	if !okDoas || evDoas.Type != EventSudoExec || evDoas.User != "alice" || evDoas.RunAs != "root" || evDoas.Command != "/usr/bin/id" {
+		t.Fatalf("expected doas event, got: %+v", evDoas)
 	}
 }
 
@@ -128,4 +168,34 @@ func TestSSHMonitor_MemoryPruning(t *testing.T) {
 		t.Fatalf("expected failedAttempts to be pruned below 5000, got %d", count)
 	}
 }
+
+func TestSSHMonitor_ScopedCloseAndSudoDedup(t *testing.T) {
+	monitor := NewSSHMonitor(nil)
+
+	sudoLine := "Dec 17 21:00:00 eu-relay-1 sudo[4512]:   ubuntu : TTY=pts/0 ; PWD=/home/ubuntu ; USER=root ; COMMAND=/bin/systemctl restart xray"
+	ev1, ok1 := monitor.ProcessScopedLineDetailed("vps:198.51.100.50", sudoLine)
+	if !ok1 || ev1 == nil || ev1.IsDuplicate {
+		t.Fatalf("expected first sudo event to pass, got ok=%v ev=%+v", ok1, ev1)
+	}
+
+	// Duplicate in same scope within 2s
+	evDup, okDup := monitor.ProcessScopedLineDetailed("vps:198.51.100.50", sudoLine)
+	if okDup || evDup == nil || !evDup.IsDuplicate {
+		t.Fatalf("expected second sudo event in same scope to be flagged duplicate, got ok=%v ev=%+v", okDup, evDup)
+	}
+
+	// Different scope should NOT be suppressed
+	evOther, okOther := monitor.ProcessScopedLineDetailed("vps:198.51.100.51", sudoLine)
+	if !okOther || evOther == nil || evOther.IsDuplicate {
+		t.Fatalf("expected different scope sudo event not to be suppressed, got ok=%v ev=%+v", okOther, evOther)
+	}
+
+	// Reset scope clears state cleanly
+	monitor.ResetScope("vps:198.51.100.50")
+	evAfterReset, okAfterReset := monitor.ProcessScopedLineDetailed("vps:198.51.100.50", sudoLine)
+	if !okAfterReset || evAfterReset == nil || evAfterReset.IsDuplicate {
+		t.Fatalf("expected event after ResetScope to pass, got ok=%v ev=%+v", okAfterReset, evAfterReset)
+	}
+}
+
 

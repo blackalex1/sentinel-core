@@ -6,6 +6,7 @@ import (
 
 	"github.com/blackalex1/sentinel-core/pkg/ast"
 	"github.com/blackalex1/sentinel-core/pkg/builder"
+	"github.com/blackalex1/sentinel-core/pkg/common"
 	hyclient "github.com/blackalex1/sentinel-core/pkg/compiler/hysteria/client"
 	"github.com/blackalex1/sentinel-core/pkg/diagnostics"
 )
@@ -24,27 +25,6 @@ type TransitTestRequest struct {
 	TestURLs        []string `json:"testUrls,omitempty"`
 }
 
-func isHexCertPinString(pin string) bool {
-	clean := strings.Map(func(r rune) rune {
-		switch r {
-		case ':', '-', ' ', '\t':
-			return -1
-		default:
-			return r
-		}
-	}, strings.TrimSpace(pin))
-	if len(clean) != 64 {
-		return false
-	}
-	for i := 0; i < len(clean); i++ {
-		c := clean[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
-			return false
-		}
-	}
-	return true
-}
-
 func hasExplicitSingboxSPKIPin(profile *ast.ServerProfile) bool {
 	if profile == nil || profile.Extra == nil {
 		return false
@@ -53,18 +33,18 @@ func hasExplicitSingboxSPKIPin(profile *ast.ServerProfile) bool {
 		if raw, ok := profile.Extra[k]; ok && raw != nil {
 			switch v := raw.(type) {
 			case string:
-				if strings.TrimSpace(v) != "" && !isHexCertPinString(v) {
+				if strings.TrimSpace(v) != "" && !common.IsHexSHA256Pin(v) {
 					return true
 				}
 			case []string:
 				for _, item := range v {
-					if strings.TrimSpace(item) != "" && !isHexCertPinString(item) {
+					if strings.TrimSpace(item) != "" && !common.IsHexSHA256Pin(item) {
 						return true
 					}
 				}
 			case []interface{}:
 				for _, item := range v {
-					if s, ok := item.(string); ok && strings.TrimSpace(s) != "" && !isHexCertPinString(s) {
+					if s, ok := item.(string); ok && strings.TrimSpace(s) != "" && !common.IsHexSHA256Pin(s) {
 						return true
 					}
 				}
@@ -81,7 +61,7 @@ func hasLeafCertHexPin(profile *ast.ServerProfile) bool {
 	if hasExplicitSingboxSPKIPin(profile) {
 		return false
 	}
-	return isHexCertPinString(profile.PinnedPeerCertSha256)
+	return common.IsHexSHA256Pin(profile.PinnedPeerCertSha256)
 }
 
 func hasUsableBinaryFile(path string) bool {

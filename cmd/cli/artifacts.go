@@ -3,19 +3,10 @@ package main
 import (
 	"encoding/json"
 	"flag"
-	"fmt"
 	"os"
 
 	"github.com/blackalex1/sentinel-core/pkg/artifacts"
 )
-
-func printJSONAndExit(v any, ok bool) {
-	b, _ := json.MarshalIndent(v, "", "  ")
-	fmt.Println(string(b))
-	if !ok {
-		exitFunc(1)
-	}
-}
 
 func handleArtifactsList() {
 	fs := flag.NewFlagSet("artifacts-list", flag.ExitOnError)

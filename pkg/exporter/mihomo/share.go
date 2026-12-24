@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/blackalex1/sentinel-core/pkg/common"
 )
 
 type shareContext struct {
@@ -132,15 +134,6 @@ func mapVal(m map[string]any, key string) any {
 	return m[key]
 }
 
-func firstNonEmptyVal(vals ...any) any {
-	for _, v := range vals {
-		if toStr(v) != "" {
-			return v
-		}
-	}
-	return nil
-}
-
 func extractLeadingPositiveInt(raw any) string {
 	s := strings.TrimSpace(toStr(raw))
 	if s == "" {
@@ -227,7 +220,7 @@ func resolveShadowTLSSNI(settings, streamSettings map[string]any) string {
 	if sni := firstNonEmptyStr(settings["handshakeServer"], settings["handshake_server"], mapVal(hs, "server")); sni != "" {
 		return sni
 	}
-	if hsMap := asMap(firstNonEmptyVal(settings["handshakeForServerName"], settings["handshake_for_server_name"])); len(hsMap) > 0 {
+	if hsMap := asMap(common.FirstNonEmptyAny(settings["handshakeForServerName"], settings["handshake_for_server_name"])); len(hsMap) > 0 {
 		keys := make([]string, 0, len(hsMap))
 		for k := range hsMap {
 			if trimmed := strings.TrimSpace(k); trimmed != "" {
@@ -255,7 +248,7 @@ type wgExtracted struct {
 func extractWireGuardFields(client, settings map[string]any) wgExtracted {
 	cEmail := firstNonEmptyStr(client["email"])
 	cSecret := firstNonEmptyStr(client["client_uuid_or_pwd"], client["privateKey"])
-	cAllowed := parseStrList(firstNonEmptyVal(client["allowed_ips"], client["allowedIps"]))
+	cAllowed := parseStrList(common.FirstNonEmptyAny(client["allowed_ips"], client["allowedIps"]))
 
 	peers := asSlice(settings["peers"])
 	var matched map[string]any
@@ -277,7 +270,7 @@ func extractWireGuardFields(client, settings map[string]any) wgExtracted {
 
 	psk := firstNonEmptyStr(mapVal(matched, "preSharedKey"), settings["preSharedKey"])
 	if len(cAllowed) == 0 && matched != nil {
-		cAllowed = parseStrList(firstNonEmptyVal(matched["allowedIPs"], matched["allowed_ips"]))
+		cAllowed = parseStrList(common.FirstNonEmptyAny(matched["allowedIPs"], matched["allowed_ips"]))
 	}
 	privKey := firstNonEmptyStr(client["privateKey"], cSecret)
 	srvPub := firstNonEmptyStr(settings["publicKey"], mapVal(matched, "serverPublicKey"))

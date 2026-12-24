@@ -1,5 +1,7 @@
 package ast
 
+import "strings"
+
 // RouteAction defines the outcome of matching a routing rule
 type RouteAction string
 
@@ -40,6 +42,34 @@ func (r *RoutingRule) IsEnabled() bool {
 	return true
 }
 
+// ClassifyProtocols combines Protocols and NetworkProtocols and splits them into transport networks,
+// all application protocols, non-BitTorrent application protocols, and a BitTorrent presence flag.
+func (r *RoutingRule) ClassifyProtocols() (networks, allApps, nonBTApps []string, hasBT bool) {
+	if r == nil {
+		return nil, nil, nil, false
+	}
+	combined := r.Protocols
+	if len(r.NetworkProtocols) > 0 {
+		combined = make([]string, 0, len(r.Protocols)+len(r.NetworkProtocols))
+		combined = append(combined, r.Protocols...)
+		combined = append(combined, r.NetworkProtocols...)
+	}
+	for _, p := range combined {
+		pLower := strings.ToLower(p)
+		if pLower == "tcp" || pLower == "udp" {
+			networks = append(networks, pLower)
+			continue
+		}
+		allApps = append(allApps, pLower)
+		if pLower == "bittorrent" {
+			hasBT = true
+		} else {
+			nonBTApps = append(nonBTApps, pLower)
+		}
+	}
+	return networks, allApps, nonBTApps, hasBT
+}
+
 // RoutingSpec contains the full collection of routing rules and global route switches
 type RoutingSpec struct {
 	DefaultAction       RouteAction              `json:"defaultAction"` // Default outbound: proxy or direct
@@ -48,4 +78,45 @@ type RoutingSpec struct {
 	AutoDetectInterface bool                     `json:"autoDetectInterface"`
 	OverrideDNS         bool                     `json:"overrideDns"`
 	RuleSets            []string                 `json:"ruleSets,omitempty"` // Remote rule-sets for Sing-box 1.12+
+}
+
+// HasOutboundTag reports whether a custom outbound with tag exists in Outbounds.
+func (r *RoutingSpec) HasOutboundTag(tag string) bool {
+	if r == nil || tag == "" {
+		return false
+	}
+	for _, ob := range r.Outbounds {
+		if t, _ := ob["tag"].(string); t == tag {
+			return true
+		}
+	}
+	return false
+}
+
+// ShouldRouteRussianDNSDirect reports whether Russian domains/GeoSite rules justify direct RU DNS resolution.
+func (r *RoutingSpec) ShouldRouteRussianDNSDirect() bool {
+	if r == nil {
+		return true
+	}
+	if r.DefaultAction == ActionDirect {
+		return true
+	}
+	for _, rule := range r.Rules {
+		if !rule.IsEnabled() {
+			continue
+		}
+		isDirectRule := rule.OutboundTag == "direct" || (rule.OutboundTag == "" && rule.Action == ActionDirect)
+		if !isDirectRule {
+			continue
+		}
+		for _, d := range rule.Domains {
+			dl := strings.ToLower(strings.TrimSpace(d))
+			if strings.Contains(dl, "geosite:ru") || dl == "ru" || strings.HasSuffix(dl, ".ru") ||
+				dl == "su" || strings.HasSuffix(dl, ".su") ||
+				strings.HasSuffix(dl, ".рф") || strings.Contains(dl, "xn--p1ai") {
+				return true
+			}
+		}
+	}
+	return false
 }

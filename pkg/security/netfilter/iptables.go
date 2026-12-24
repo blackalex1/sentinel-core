@@ -5,10 +5,13 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/blackalex1/sentinel-core/pkg/common"
 )
 
 var (
-	vethRegex = regexp.MustCompile(`veth(\d+)i`)
+	vethRegex              = regexp.MustCompile(`veth(\d+)i`)
+	vpnLocalOutPrefixRegex = regexp.MustCompile(`LXC_VPN_LOCAL_OUT_(\d+):`)
 )
 
 // IptablesEvent represents a parsed packet event from iptables/netfilter kernel logs.
@@ -21,34 +24,18 @@ type IptablesEvent struct {
 	SPT            int    `json:"spt"`
 	DPT            int    `json:"dpt"`
 	IsLocalProcess bool   `json:"is_local_process"`
+	SourceScope    string `json:"source_scope,omitempty"`
 	Interface      string `json:"interface,omitempty"`
 	RawLine        string `json:"raw_line,omitempty"`
 }
 
 // IsPrivateIP checks whether the given IP string is a private, loopback, link-local, or CGNAT IP.
 func IsPrivateIP(ipStr string) bool {
-	ipStr = strings.TrimSpace(ipStr)
-	if ipStr == "" || ipStr == "127.0.0.1" || ipStr == "::1" || ipStr == "localhost" {
-		return true
-	}
-
-	parsedIP := net.ParseIP(ipStr)
-	if parsedIP == nil {
-		return false
-	}
-
-	if parsedIP.IsLoopback() || parsedIP.IsLinkLocalUnicast() || parsedIP.IsLinkLocalMulticast() || parsedIP.IsPrivate() {
-		return true
-	}
-
-	// Check CGNAT: 100.64.0.0/10
-	if v4 := parsedIP.To4(); v4 != nil {
-		if v4[0] == 100 && (v4[1]&0xC0) == 64 {
-			return true
-		}
-	}
-
-	return false
+	return common.IsPrivateOrLocalIP(ipStr, common.IPCheckOptions{
+		IncludeCGNAT:       true,
+		EmptyIsPrivate:     true,
+		LocalhostIsPrivate: true,
+	})
 }
 
 // IsIgnoredBroadcastOrMulticast checks if an IP is a broadcast, multicast, or invalid destination.
@@ -87,7 +74,17 @@ func ParseIptablesLine(line string, vpnVMID int) *IptablesEvent {
 	hasLXCConnOut := strings.Contains(clean, "LXC_CONN_OUT:")
 	hasHostConn := strings.Contains(clean, "HOST_CONN:")
 	hasHostConnOut := strings.Contains(clean, "HOST_CONN_OUT:")
-	hasVPNLocalOut := strings.Contains(clean, "LXC_VPN_LOCAL_OUT:")
+	vpnLocalVMID := vpnVMID
+	hasVPNLocalOut := false
+	if m := vpnLocalOutPrefixRegex.FindStringSubmatch(clean); len(m) >= 2 {
+		if parsedVMID, err := strconv.Atoi(m[1]); err == nil && parsedVMID > 0 {
+			vpnLocalVMID = parsedVMID
+			hasVPNLocalOut = true
+		}
+	}
+	if !hasVPNLocalOut {
+		hasVPNLocalOut = strings.Contains(clean, "LXC_VPN_LOCAL_OUT:")
+	}
 	hasRemoteConn := strings.Contains(clean, "REMOTE_CONN:")
 	hasRemoteConnOut := strings.Contains(clean, "REMOTE_CONN_OUT:")
 
@@ -115,7 +112,7 @@ func ParseIptablesLine(line string, vpnVMID int) *IptablesEvent {
 	vmid := 0
 	if !hasHostConn && !hasHostConnOut && !hasRemoteConn && !hasRemoteConnOut {
 		if hasVPNLocalOut {
-			vmid = vpnVMID
+			vmid = vpnLocalVMID
 		} else {
 			vmidFound := -1
 			for _, ifaceKey := range []string{"PHYSIN", "PHYSOUT", "IN", "OUT"} {
@@ -158,6 +155,10 @@ func ParseIptablesLine(line string, vpnVMID int) *IptablesEvent {
 	}
 
 	isLocalProcess := hasVPNLocalOut
+	sourceScope := ""
+	if hasRemoteConn || hasRemoteConnOut {
+		sourceScope = "vps"
+	}
 
 	iface := kv["IN"]
 	if direction == "OUT" && kv["OUT"] != "" {
@@ -173,6 +174,7 @@ func ParseIptablesLine(line string, vpnVMID int) *IptablesEvent {
 		SPT:            spt,
 		DPT:            dpt,
 		IsLocalProcess: isLocalProcess,
+		SourceScope:    sourceScope,
 		Interface:      iface,
 		RawLine:        clean,
 	}

@@ -1,7 +1,6 @@
 package netfilter
 
 import (
-	"net"
 	"os"
 	"regexp"
 	"strconv"
@@ -9,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/blackalex1/sentinel-core/pkg/common"
 	"github.com/blackalex1/sentinel-core/pkg/i18n"
 )
 
@@ -204,14 +204,7 @@ type RouterEvent struct {
 
 // IsPrivateOrLocalIP checks if an IP string is an RFC 1918 private address or loopback.
 func IsPrivateOrLocalIP(ipStr string) bool {
-	ip := net.ParseIP(ipStr)
-	if ip == nil {
-		return false
-	}
-	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
-		return true
-	}
-	return ip.IsPrivate()
+	return common.IsPrivateOrLocalIP(ipStr, common.IPCheckOptions{})
 }
 
 // Evaluate performs behavioral analysis on the connection event without relying on static whitelists.
@@ -380,17 +373,16 @@ func (d *RouterThreatDetector) Evaluate(ev *RouterEvent) {
 	ev.ShouldAutoBan = false
 }
 
-// ParseRouterConntrackLine parses a router conntrack event line containing "[NEW]" and performs threat evaluation.
-func ParseRouterConntrackLine(line string) *RouterEvent {
-	if !strings.Contains(line, "[NEW]") {
+func parseRouterThreatLine(line, marker string, srcRe, dstRe, protoRe, sptRe, dptRe *regexp.Regexp) *RouterEvent {
+	if !strings.Contains(line, marker) {
 		return nil
 	}
 
-	srcM := routerConntrackSrcRegex.FindStringSubmatch(line)
-	dstM := routerConntrackDstRegex.FindStringSubmatch(line)
-	protoM := routerConntrackProtoRegex.FindStringSubmatch(line)
-	sptM := routerConntrackSptRegex.FindStringSubmatch(line)
-	dptM := routerConntrackDptRegex.FindStringSubmatch(line)
+	srcM := srcRe.FindStringSubmatch(line)
+	dstM := dstRe.FindStringSubmatch(line)
+	protoM := protoRe.FindStringSubmatch(line)
+	sptM := sptRe.FindStringSubmatch(line)
+	dptM := dptRe.FindStringSubmatch(line)
 
 	if len(srcM) < 2 || len(dstM) < 2 || len(protoM) < 2 || len(sptM) < 2 || len(dptM) < 2 {
 		return nil
@@ -412,35 +404,29 @@ func ParseRouterConntrackLine(line string) *RouterEvent {
 	return ev
 }
 
+// ParseRouterConntrackLine parses a router conntrack event line containing "[NEW]" and performs threat evaluation.
+func ParseRouterConntrackLine(line string) *RouterEvent {
+	return parseRouterThreatLine(
+		line,
+		"[NEW]",
+		routerConntrackSrcRegex,
+		routerConntrackDstRegex,
+		routerConntrackProtoRegex,
+		routerConntrackSptRegex,
+		routerConntrackDptRegex,
+	)
+}
+
 // ParseRouterIptablesLine parses a router iptables/nftables log line containing "ROUTER-IPS:" and performs threat evaluation.
 func ParseRouterIptablesLine(line string) *RouterEvent {
-	if !strings.Contains(line, "ROUTER-IPS:") {
-		return nil
-	}
-
-	srcM := routerIptablesSrcRegex.FindStringSubmatch(line)
-	dstM := routerIptablesDstRegex.FindStringSubmatch(line)
-	protoM := routerIptablesProtoRegex.FindStringSubmatch(line)
-	sptM := routerIptablesSptRegex.FindStringSubmatch(line)
-	dptM := routerIptablesDptRegex.FindStringSubmatch(line)
-
-	if len(srcM) < 2 || len(dstM) < 2 || len(protoM) < 2 || len(sptM) < 2 || len(dptM) < 2 {
-		return nil
-	}
-
-	spt, _ := strconv.Atoi(sptM[1])
-	dpt, _ := strconv.Atoi(dptM[1])
-
-	ev := &RouterEvent{
-		SrcIP:   srcM[1],
-		DstHost: dstM[1],
-		Proto:   strings.ToUpper(protoM[1]),
-		SrcPort: spt,
-		DstPort: dpt,
-		RawLine: strings.TrimSpace(line),
-	}
-
-	GetDefaultRouterThreatDetector().Evaluate(ev)
-	return ev
+	return parseRouterThreatLine(
+		line,
+		"ROUTER-IPS:",
+		routerIptablesSrcRegex,
+		routerIptablesDstRegex,
+		routerIptablesProtoRegex,
+		routerIptablesSptRegex,
+		routerIptablesDptRegex,
+	)
 }
 

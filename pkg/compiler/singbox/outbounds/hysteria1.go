@@ -16,10 +16,7 @@ func buildHysteria1Outbound(tag string, node *ast.ServerProfile) (map[string]int
 		"tag":    tag,
 		"server": node.Address,
 	}
-	applyRawHysteria2Ports(out, node.PortHopping, node.Extra)
-	if _, hasPorts := out["server_ports"]; !hasPorts {
-		out["server_port"] = node.Port
-	}
+	applyHysteriaPorts(out, node.PortHopping, node.Port, node.HopInterval, node.Extra)
 	if node.BandwidthUp != "" {
 		if up := common.ParseBandwidth(node.BandwidthUp); up > 0 {
 			out["up_mbps"] = up

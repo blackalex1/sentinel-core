@@ -29,6 +29,8 @@ type SSHEvent struct {
 	Duration       string       `json:"duration,omitempty"`    // Formatted session duration for logout
 	DurationSec    int64        `json:"duration_sec,omitempty"`
 	Reason         string       `json:"reason,omitempty"`
+	IsDuplicate    bool         `json:"is_duplicate,omitempty"`
+	FailedCount    int          `json:"failed_count,omitempty"`
 	RawLine        string       `json:"raw_line,omitempty"`
 }
 

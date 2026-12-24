@@ -139,21 +139,9 @@ func buildDirectServerRule(spec *ast.ConfigSpec) map[string]interface{} {
 	return rule
 }
 
-func hasCustomOutboundTag(spec *ast.ConfigSpec, tag string) bool {
-	if spec == nil || spec.Routing == nil || tag == "" {
-		return false
-	}
-	for _, ob := range spec.Routing.Outbounds {
-		if t, _ := ob["tag"].(string); t == tag {
-			return true
-		}
-	}
-	return false
-}
-
 func resolveOutboundTag(r ast.RoutingRule, spec *ast.ConfigSpec) string {
 	if r.OutboundTag != "" {
-		if r.OutboundTag == "proxy" && !hasCustomOutboundTag(spec, "proxy") {
+		if r.OutboundTag == "proxy" && !spec.HasOutboundTag("proxy") {
 			if len(spec.ChainNodes) >= 2 {
 				lastNode := spec.ChainNodes[len(spec.ChainNodes)-1]
 				if lastNode.Name != "" {
@@ -188,23 +176,6 @@ func resolveOutboundTag(r ast.RoutingRule, spec *ast.ConfigSpec) string {
 	}
 }
 
-func splitProtocols(protocols []string) (networks, allApps, nonBTApps []string, hasBT bool) {
-	for _, p := range protocols {
-		pLower := strings.ToLower(p)
-		if pLower == "tcp" || pLower == "udp" {
-			networks = append(networks, pLower)
-			continue
-		}
-		allApps = append(allApps, pLower)
-		if pLower == "bittorrent" {
-			hasBT = true
-		} else {
-			nonBTApps = append(nonBTApps, pLower)
-		}
-	}
-	return networks, allApps, nonBTApps, hasBT
-}
-
 func compileRoutingRule(r ast.RoutingRule, spec *ast.ConfigSpec) []map[string]interface{} {
 	ips := append([]string(nil), r.IPs...)
 	if r.IPVersion == 6 {
@@ -221,13 +192,7 @@ func compileRoutingRule(r ast.RoutingRule, spec *ast.ConfigSpec) []map[string]in
 	}
 
 	tag := resolveOutboundTag(r, spec)
-	combinedProtos := r.Protocols
-	if len(r.NetworkProtocols) > 0 {
-		combinedProtos = make([]string, 0, len(r.Protocols)+len(r.NetworkProtocols))
-		combinedProtos = append(combinedProtos, r.Protocols...)
-		combinedProtos = append(combinedProtos, r.NetworkProtocols...)
-	}
-	networks, allAppProtocols, nonBitTorrentAppProtocols, hasBitTorrent := splitProtocols(combinedProtos)
+	networks, allAppProtocols, nonBitTorrentAppProtocols, hasBitTorrent := r.ClassifyProtocols()
 
 	createBaseRule := func(appProtos []string) map[string]interface{} {
 		ruleMap := map[string]interface{}{

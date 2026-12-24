@@ -5,7 +5,6 @@ package main
 */
 import "C"
 import (
-	"encoding/json"
 	"time"
 
 	"github.com/blackalex1/sentinel-core/pkg/rotator"
@@ -14,19 +13,17 @@ import (
 //export SentinelRotatorStart
 func SentinelRotatorStart(reqJSON *C.char) *C.char {
 	var req rotator.StartRequest
-	if s := safeGoString(reqJSON); s != "" {
-		if err := json.Unmarshal([]byte(s), &req); err != nil {
-			return marshalErrorC(err.Error())
-		}
+	if errPtr := unmarshalOptionalReqC(reqJSON, &req); errPtr != nil {
+		return errPtr
 	}
 	return marshalJSONC(rotator.GetManager().FindAndStart(req))
 }
 
 //export SentinelRotatorStartNode
 func SentinelRotatorStartNode(reqJSON *C.char) *C.char {
-	var req rotator.StartRequest
-	if err := json.Unmarshal([]byte(safeGoString(reqJSON)), &req); err != nil {
-		return marshalErrorC(err.Error())
+	req, errPtr := unmarshalReqC[rotator.StartRequest](reqJSON)
+	if errPtr != nil {
+		return errPtr
 	}
 	return marshalJSONC(rotator.GetManager().StartNode(req))
 }
@@ -43,12 +40,12 @@ func SentinelRotatorStatus() *C.char {
 
 //export SentinelRotatorRefreshCache
 func SentinelRotatorRefreshCache(reqJSON *C.char) *C.char {
-	var req struct {
+	req, errPtr := unmarshalReqC[struct {
 		CacheFile       string `json:"cacheFile"`
 		ExcludeProxyURI string `json:"excludeProxyUri"`
-	}
-	if err := json.Unmarshal([]byte(safeGoString(reqJSON)), &req); err != nil {
-		return marshalErrorC(err.Error())
+	}](reqJSON)
+	if errPtr != nil {
+		return errPtr
 	}
 	saved := rotator.RefreshDiskCache(req.CacheFile, req.ExcludeProxyURI)
 	return marshalJSONC(map[string]any{"success": true, "saved": saved})
@@ -56,14 +53,14 @@ func SentinelRotatorRefreshCache(reqJSON *C.char) *C.char {
 
 //export SentinelRotatorProbeProxy
 func SentinelRotatorProbeProxy(reqJSON *C.char) *C.char {
-	var req struct {
+	req, errPtr := unmarshalReqC[struct {
 		ProxyURL   string `json:"proxyUrl"`
 		TargetHost string `json:"targetHost"`
 		TargetPort int    `json:"targetPort"`
 		TimeoutMs  int    `json:"timeoutMs"`
-	}
-	if err := json.Unmarshal([]byte(safeGoString(reqJSON)), &req); err != nil {
-		return marshalErrorC(err.Error())
+	}](reqJSON)
+	if errPtr != nil {
+		return errPtr
 	}
 	timeout := 4 * time.Second
 	if req.TimeoutMs > 0 {

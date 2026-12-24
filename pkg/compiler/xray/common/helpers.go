@@ -1,77 +1,32 @@
 package common
 
 import (
-	"encoding/json"
 	"net"
 	"strconv"
 	"strings"
 
 	"github.com/blackalex1/sentinel-core/pkg/ast"
+	shared "github.com/blackalex1/sentinel-core/pkg/common"
 )
 
 // ToStringSlice converts a string slice, interface slice, or comma-separated string into trimmed strings.
 func ToStringSlice(raw interface{}) []string {
-	switch v := raw.(type) {
-	case []string:
-		var out []string
-		for _, item := range v {
-			if s := strings.TrimSpace(item); s != "" {
-				out = append(out, s)
-			}
-		}
-		return out
-	case []interface{}:
-		var out []string
-		for _, item := range v {
-			if s, ok := item.(string); ok {
-				if trimmed := strings.TrimSpace(s); trimmed != "" {
-					out = append(out, trimmed)
-				}
-			}
-		}
-		return out
-	case string:
-		var out []string
-		for _, part := range strings.Split(v, ",") {
-			if trimmed := strings.TrimSpace(part); trimmed != "" {
-				out = append(out, trimmed)
-			}
-		}
-		return out
-	}
-	return nil
+	return shared.ExtractStringList(raw, false)
 }
 
 // CloneMap returns a shallow copy of src.
 func CloneMap(src map[string]interface{}) map[string]interface{} {
-	dst := make(map[string]interface{}, len(src))
-	for k, v := range src {
-		dst[k] = v
-	}
-	return dst
+	return shared.CloneMap(src)
 }
 
 // ParseMapField converts a raw map or JSON string into map[string]interface{}.
 func ParseMapField(raw interface{}) map[string]interface{} {
-	switch v := raw.(type) {
-	case map[string]interface{}:
-		return v
-	case string:
-		if v != "" {
-			var m map[string]interface{}
-			_ = json.Unmarshal([]byte(v), &m)
-			return m
-		}
-	}
-	return nil
+	return shared.ParseMapOrJSON(raw)
 }
 
 // FirstNonEmpty returns val when non-empty, otherwise fallback.
 func FirstNonEmpty(val, fallback string) string {
-	if val != "" {
-		return val
-	}
-	return fallback
+	return shared.FirstNonEmpty(val, fallback)
 }
 
 // CollectUsedLocalPorts collects ports occupied by configured client and server inbounds.
@@ -122,8 +77,7 @@ func AllocateFreeLocalUDPPort(used map[int]bool) int {
 
 // IsLoopbackHost reports whether addr points to localhost or loopback IPs.
 func IsLoopbackHost(addr string) bool {
-	trimmed := strings.TrimSpace(strings.Trim(addr, "[]"))
-	return trimmed == "127.0.0.1" || trimmed == "::1" || strings.EqualFold(trimmed, "localhost")
+	return shared.IsLoopbackHost(addr)
 }
 
 // ResolveHysteriaTargetPort adjusts target port to match portHopping range start if port falls outside it.
@@ -175,20 +129,5 @@ func FormatBrutalBandwidth(val string) string {
 
 // ParseIntValue extracts an integer from int, int64, uint64, float64, or numeric string values.
 func ParseIntValue(raw interface{}) int {
-	switch v := raw.(type) {
-	case int:
-		return v
-	case int64:
-		return int(v)
-	case uint64:
-		return int(v)
-	case float64:
-		return int(v)
-	case string:
-		n, err := strconv.Atoi(strings.TrimSpace(v))
-		if err == nil {
-			return n
-		}
-	}
-	return 0
+	return shared.ToInt(raw, 0)
 }

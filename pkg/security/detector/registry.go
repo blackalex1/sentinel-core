@@ -1,6 +1,7 @@
 package detector
 
 import (
+	"slices"
 	"strings"
 	"sync"
 )
@@ -63,7 +64,7 @@ func (r *ClientRegistry) RegisterClient(primaryID string, uuid string, hysteriaU
 
 	if uuid != "" {
 		cleanUUID := strings.ToLower(strings.TrimSpace(uuid))
-		if !contains(identity.UUIDs, cleanUUID) {
+		if !slices.Contains(identity.UUIDs, cleanUUID) {
 			identity.UUIDs = append(identity.UUIDs, cleanUUID)
 		}
 		r.aliasToID[cleanUUID] = cleanPrimary
@@ -77,7 +78,7 @@ func (r *ClientRegistry) RegisterClient(primaryID string, uuid string, hysteriaU
 
 	if sourceIP != "" {
 		cleanIP := strings.TrimSpace(sourceIP)
-		if !contains(identity.SourceIPs, cleanIP) {
+		if !slices.Contains(identity.SourceIPs, cleanIP) {
 			identity.SourceIPs = append(identity.SourceIPs, cleanIP)
 		}
 		r.aliasToID[cleanIP] = cleanPrimary
@@ -116,13 +117,4 @@ func (r *ClientRegistry) GetAllAliases(primaryID string) []string {
 	}
 	aliases = append(aliases, identity.SourceIPs...)
 	return aliases
-}
-
-func contains(slice []string, val string) bool {
-	for _, item := range slice {
-		if item == val {
-			return true
-		}
-	}
-	return false
 }

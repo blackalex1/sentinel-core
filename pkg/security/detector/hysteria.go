@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/blackalex1/sentinel-core/pkg/common"
 )
 
 var (
@@ -51,9 +53,9 @@ func (p *HysteriaParser) ParseLogLine(line string) (*ParsedLogEvent, bool) {
 				Msg      string `json:"msg"`
 			}
 			if err := json.Unmarshal([]byte(cleanLine[idx:]), &obj); err == nil {
-				id := firstNonEmpty(obj.ID, obj.Auth, obj.User)
-				reqAddr := firstNonEmpty(obj.ReqAddr, obj.Dst, obj.Addr)
-				clientAddr := firstNonEmpty(obj.ClientIP, obj.Client)
+				id := common.FirstNonEmpty(obj.ID, obj.Auth, obj.User)
+				reqAddr := common.FirstNonEmpty(obj.ReqAddr, obj.Dst, obj.Addr)
+				clientAddr := common.FirstNonEmpty(obj.ClientIP, obj.Client)
 
 				clientIP := strings.Trim(clientAddr, "[]")
 				if host, _, err := net.SplitHostPort(clientAddr); err == nil {
@@ -139,13 +141,4 @@ func (p *HysteriaParser) ParseLogLine(line string) (*ParsedLogEvent, bool) {
 	}
 
 	return nil, false
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }

@@ -39,7 +39,7 @@ func TestShouldRouteRussianDNSDirect_AndBuild(t *testing.T) {
 			},
 		},
 	}
-	if shouldRouteRussianDNSDirect(proxyOnlySpec) {
+	if proxyOnlySpec.ShouldRouteRussianDNSDirect() {
 		t.Errorf("did not expect disabled geosite:ru rule to trigger RU direct DNS routing")
 	}
 	builtProxy := Build(proxyOnlySpec)
@@ -58,7 +58,7 @@ func TestShouldRouteRussianDNSDirect_AndBuild(t *testing.T) {
 		Action:  ast.ActionDirect,
 		Domains: []string{"пример.рф"},
 	}
-	if !shouldRouteRussianDNSDirect(proxyOnlySpec) {
+	if !proxyOnlySpec.ShouldRouteRussianDNSDirect() {
 		t.Errorf("expected active .рф direct rule to trigger RU direct DNS routing")
 	}
 

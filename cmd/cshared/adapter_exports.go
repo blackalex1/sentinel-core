@@ -5,186 +5,167 @@ package main
 */
 import "C"
 import (
-	"encoding/json"
-
 	"github.com/blackalex1/sentinel-core/pkg/adapter"
 )
 
-func marshalErrorC(msg string) *C.char {
-	b, _ := json.Marshal(map[string]any{"success": false, "error": msg})
-	return C.CString(string(b))
+func unmarshalValidationC[T any](raw *C.char) (T, *C.char) {
+	req, errJSON, ok := unmarshalValidationGo[T](safeGoString(raw))
+	if !ok {
+		return req, C.CString(errJSON)
+	}
+	return req, nil
 }
 
 //export SentinelDetectBestEngine
 func SentinelDetectBestEngine(protocol *C.char, explicitCore *C.char) *C.char {
 	res := adapter.DetectBestEngine(safeGoString(protocol), safeGoString(explicitCore))
-	b, _ := json.Marshal(map[string]any{"engine": res})
-	return C.CString(string(b))
+	return marshalJSONC(map[string]any{"engine": res})
 }
 
 //export SentinelDetectInboundCore
 func SentinelDetectInboundCore(protocol *C.char, explicitCore *C.char) *C.char {
 	res := adapter.DetectInboundCore(safeGoString(protocol), safeGoString(explicitCore))
-	b, _ := json.Marshal(map[string]any{"core": res})
-	return C.CString(string(b))
+	return marshalJSONC(map[string]any{"core": res})
 }
 
 //export SentinelResolveDNSSpec
 func SentinelResolveDNSSpec(reqJSON *C.char) *C.char {
-	var req adapter.ResolveDNSRequest
-	if err := json.Unmarshal([]byte(safeGoString(reqJSON)), &req); err != nil {
-		return marshalErrorC(err.Error())
+	req, errPtr := unmarshalReqC[adapter.ResolveDNSRequest](reqJSON)
+	if errPtr != nil {
+		return errPtr
 	}
-	spec := adapter.ResolveDNSSpec(req)
-	b, _ := json.Marshal(spec)
-	return C.CString(string(b))
+	return marshalJSONC(adapter.ResolveDNSSpec(req))
 }
 
 //export SentinelIngestPanelOutbound
 func SentinelIngestPanelOutbound(reqJSON *C.char) *C.char {
-	var req struct {
+	req, errPtr := unmarshalReqC[struct {
 		Protocol       string                 `json:"protocol"`
 		Settings       interface{}            `json:"settings"`
 		StreamSettings interface{}            `json:"streamSettings"`
 		Name           string                 `json:"name"`
 		FlatValues     map[string]interface{} `json:"flatValues,omitempty"`
 		CommonParams   bool                   `json:"commonParams,omitempty"`
-	}
-	if err := json.Unmarshal([]byte(safeGoString(reqJSON)), &req); err != nil {
-		return marshalErrorC(err.Error())
+	}](reqJSON)
+	if errPtr != nil {
+		return errPtr
 	}
 	if req.CommonParams {
 		params, err := adapter.ExtractCommonOutboundParams(req.Settings, req.StreamSettings)
 		if err != nil {
 			return marshalErrorC(err.Error())
 		}
-		b, _ := json.Marshal(params)
-		return C.CString(string(b))
+		return marshalJSONC(params)
 	}
 	if len(req.FlatValues) > 0 {
 		st, ss, prof, err := adapter.BuildCanonicalDBOutboundFromFlat(req.Protocol, req.FlatValues, nil, nil)
 		if err != nil {
 			return marshalErrorC(err.Error())
 		}
-		b, _ := json.Marshal(map[string]any{
+		return marshalJSONC(map[string]any{
 			"success":        true,
 			"settings":       st,
 			"streamSettings": ss,
 			"profile":        prof,
 		})
-		return C.CString(string(b))
 	}
 	prof, err := adapter.IngestPanelOutbound(req.Protocol, req.Settings, req.StreamSettings, req.Name)
 	if err != nil {
 		return marshalErrorC(err.Error())
 	}
-	b, _ := json.Marshal(prof)
-	return C.CString(string(b))
+	return marshalJSONC(prof)
 }
 
 //export SentinelCompilePanelOutbound
 func SentinelCompilePanelOutbound(reqJSON *C.char) *C.char {
-	var req struct {
+	req, errPtr := unmarshalReqC[struct {
 		Engine         string      `json:"engine"`
 		Protocol       string      `json:"protocol"`
 		Settings       interface{} `json:"settings"`
 		StreamSettings interface{} `json:"streamSettings"`
 		Tag            string      `json:"tag"`
-	}
-	if err := json.Unmarshal([]byte(safeGoString(reqJSON)), &req); err != nil {
-		return marshalErrorC(err.Error())
+	}](reqJSON)
+	if errPtr != nil {
+		return errPtr
 	}
 	entry, err := adapter.CompilePanelOutbound(req.Engine, req.Protocol, req.Settings, req.StreamSettings, req.Tag)
 	if err != nil {
 		return marshalErrorC(err.Error())
 	}
-	b, _ := json.Marshal(map[string]any{"success": true, "outbound": entry})
-	return C.CString(string(b))
+	return marshalJSONC(map[string]any{"success": true, "outbound": entry})
 }
 
 //export SentinelCompilePanelServerConfig
 func SentinelCompilePanelServerConfig(snapshotJSON *C.char) *C.char {
-	var snap adapter.PanelSnapshot
-	if err := json.Unmarshal([]byte(safeGoString(snapshotJSON)), &snap); err != nil {
-		return marshalErrorC(err.Error())
+	snap, errPtr := unmarshalReqC[adapter.PanelSnapshot](snapshotJSON)
+	if errPtr != nil {
+		return errPtr
 	}
 	cfg, err := adapter.CompilePanelServerConfig(snap)
 	if err != nil {
 		return marshalErrorC(err.Error())
 	}
-	b, _ := json.Marshal(map[string]any{"config": cfg})
-	return C.CString(string(b))
+	return marshalJSONC(map[string]any{"config": cfg})
 }
 
 //export SentinelExtractSingBoxFailoverGroups
 func SentinelExtractSingBoxFailoverGroups(reqJSON *C.char) *C.char {
-	var req adapter.FailoverExtractRequest
-	if err := json.Unmarshal([]byte(safeGoString(reqJSON)), &req); err != nil {
-		return marshalErrorC(err.Error())
+	req, errPtr := unmarshalReqC[adapter.FailoverExtractRequest](reqJSON)
+	if errPtr != nil {
+		return errPtr
 	}
 	resp, err := adapter.ExtractSingBoxFailoverGroups(req)
 	if err != nil {
 		return marshalErrorC(err.Error())
 	}
-	b, _ := json.Marshal(resp)
-	return C.CString(string(b))
+	return marshalJSONC(resp)
 }
 
 //export SentinelSyncCustomXrayConfig
 func SentinelSyncCustomXrayConfig(reqJSON *C.char) *C.char {
-	var req struct {
+	req, errPtr := unmarshalReqC[struct {
 		RawJSON  string                       `json:"rawJson"`
 		Inbounds []adapter.PanelInboundRecord `json:"inbounds"`
-	}
-	if err := json.Unmarshal([]byte(safeGoString(reqJSON)), &req); err != nil {
-		return marshalErrorC(err.Error())
+	}](reqJSON)
+	if errPtr != nil {
+		return errPtr
 	}
 	updated, changed, err := adapter.SyncCustomXrayHysteriaBridges(req.RawJSON, req.Inbounds)
 	if err != nil {
 		return marshalErrorC(err.Error())
 	}
-	b, _ := json.Marshal(map[string]any{"success": true, "changed": changed, "config": updated})
-	return C.CString(string(b))
+	return marshalJSONC(map[string]any{"success": true, "changed": changed, "config": updated})
 }
 
 //export SentinelValidateInbound
 func SentinelValidateInbound(reqJSON *C.char) *C.char {
-	var req adapter.ValidateInboundRequest
-	if err := json.Unmarshal([]byte(safeGoString(reqJSON)), &req); err != nil {
-		b, _ := json.Marshal(adapter.ValidationResult{Valid: false, Error: err.Error()})
-		return C.CString(string(b))
+	req, errPtr := unmarshalValidationC[adapter.ValidateInboundRequest](reqJSON)
+	if errPtr != nil {
+		return errPtr
 	}
-	res := adapter.ValidateInbound(req)
-	b, _ := json.Marshal(res)
-	return C.CString(string(b))
+	return marshalJSONC(adapter.ValidateInbound(req))
 }
 
 //export SentinelValidateOutbound
 func SentinelValidateOutbound(reqJSON *C.char) *C.char {
-	var req adapter.ValidateOutboundRequest
-	if err := json.Unmarshal([]byte(safeGoString(reqJSON)), &req); err != nil {
-		b, _ := json.Marshal(adapter.ValidationResult{Valid: false, Error: err.Error()})
-		return C.CString(string(b))
+	req, errPtr := unmarshalValidationC[adapter.ValidateOutboundRequest](reqJSON)
+	if errPtr != nil {
+		return errPtr
 	}
-	res := adapter.ValidateOutbound(req)
-	b, _ := json.Marshal(res)
-	return C.CString(string(b))
+	return marshalJSONC(adapter.ValidateOutbound(req))
 }
 
 //export SentinelPickFreePort
 func SentinelPickFreePort(reqJSON *C.char) *C.char {
 	var req adapter.PickFreePortRequest
-	if s := safeGoString(reqJSON); s != "" {
-		if err := json.Unmarshal([]byte(s), &req); err != nil {
-			return marshalErrorC(err.Error())
-		}
+	if errPtr := unmarshalOptionalReqC(reqJSON, &req); errPtr != nil {
+		return errPtr
 	}
 	port, err := adapter.PickFreePort(req)
 	if err != nil {
 		return marshalErrorC(err.Error())
 	}
-	b, _ := json.Marshal(map[string]any{"success": true, "port": port})
-	return C.CString(string(b))
+	return marshalJSONC(map[string]any{"success": true, "port": port})
 }
 
 //export SentinelParseHopPorts
@@ -193,35 +174,32 @@ func SentinelParseHopPorts(hopStr *C.char) *C.char {
 	if ports == nil {
 		ports = []int{}
 	}
-	b, _ := json.Marshal(map[string]any{"ports": ports})
-	return C.CString(string(b))
+	return marshalJSONC(map[string]any{"ports": ports})
 }
 
 //export SentinelTestOutboundTransit
 func SentinelTestOutboundTransit(reqJSON *C.char) *C.char {
-	var req adapter.TransitTestRequest
-	if err := json.Unmarshal([]byte(safeGoString(reqJSON)), &req); err != nil {
-		return marshalErrorC(err.Error())
+	req, errPtr := unmarshalReqC[adapter.TransitTestRequest](reqJSON)
+	if errPtr != nil {
+		return errPtr
 	}
-	res := adapter.TestOutboundTransit(req)
-	b, _ := json.Marshal(res)
-	return C.CString(string(b))
+	return marshalJSONC(adapter.TestOutboundTransit(req))
 }
 
 //export SentinelPlanPanelReconcile
 func SentinelPlanPanelReconcile(reqJSON *C.char) *C.char {
-	var snap adapter.PanelSnapshot
-	if err := json.Unmarshal([]byte(safeGoString(reqJSON)), &snap); err != nil {
-		return marshalErrorC(err.Error())
+	snap, errPtr := unmarshalReqC[adapter.PanelSnapshot](reqJSON)
+	if errPtr != nil {
+		return errPtr
 	}
 	return marshalJSONC(adapter.PlanPanelReconcile(snap))
 }
 
 //export SentinelValidateRoutingRule
 func SentinelValidateRoutingRule(reqJSON *C.char) *C.char {
-	var req adapter.RoutingRuleValidationRequest
-	if err := json.Unmarshal([]byte(safeGoString(reqJSON)), &req); err != nil {
-		return marshalErrorC(err.Error())
+	req, errPtr := unmarshalReqC[adapter.RoutingRuleValidationRequest](reqJSON)
+	if errPtr != nil {
+		return errPtr
 	}
 	return marshalJSONC(adapter.ValidateRoutingRule(req))
 }

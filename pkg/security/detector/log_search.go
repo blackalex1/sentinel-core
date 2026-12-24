@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/blackalex1/sentinel-core/pkg/common"
 )
 
 var (
@@ -276,13 +278,13 @@ func FindEmailInHysteriaLog(lines []string, dstIP string, dstPort int, maxAgeSec
 				Req     string `json:"req"`
 			}
 			if err := json.Unmarshal([]byte(line[idx:]), &obj); err == nil {
-				reqVal := firstNonEmpty(obj.ReqAddr, obj.Req)
+				reqVal := common.FirstNonEmpty(obj.ReqAddr, obj.Req)
 				if reqVal != "" {
 					if host, portStr, err := net.SplitHostPort(reqVal); err == nil {
 						port, _ := strconv.Atoi(portStr)
 						return strings.Trim(host, "[]"), port
 					}
-					return parseCleanIP(reqVal), 0
+					return common.CleanIP(reqVal, false), 0
 				}
 			}
 		}
@@ -344,9 +346,9 @@ func FindClientIPForEmailInHysteriaLog(lines []string, email string, maxAgeSec i
 				Addr string `json:"addr"`
 			}
 			if err := json.Unmarshal([]byte(line[idx:]), &obj); err == nil {
-				idVal := firstNonEmpty(obj.ID, obj.Auth)
+				idVal := common.FirstNonEmpty(obj.ID, obj.Auth)
 				if idVal == email && obj.Addr != "" {
-					return parseCleanIP(obj.Addr)
+					return common.CleanIP(obj.Addr, false)
 				}
 			}
 		}
@@ -354,12 +356,12 @@ func FindClientIPForEmailInHysteriaLog(lines []string, email string, maxAgeSec i
 		if strings.Contains(line, email) {
 			if strings.Contains(line, "client connected") {
 				if m := hyClientConnRegex.FindStringSubmatch(line); len(m) >= 2 {
-					return parseCleanIP(m[1])
+					return common.CleanIP(m[1], false)
 				}
 			}
 			if strings.Contains(line, "connection:") {
 				if m := hyConnIPRegex.FindStringSubmatch(line); len(m) >= 2 {
-					return parseCleanIP(m[1])
+					return common.CleanIP(m[1], false)
 				}
 			}
 		}
@@ -506,29 +508,4 @@ func FindEmailAndIPInXrayLog(lines []string, clientIP, dstIP string, dstPort int
 	}
 
 	return "", "", ""
-}
-
-
-func parseCleanIP(addr string) string {
-	clean := strings.TrimSpace(addr)
-	clean = strings.Trim(clean, "[]'\"")
-	if host, _, err := net.SplitHostPort(clean); err == nil {
-		return strings.Trim(host, "[]")
-	}
-	if host, _, err := net.SplitHostPort(addr); err == nil {
-		return strings.Trim(host, "[]")
-	}
-	if net.ParseIP(clean) != nil {
-		return clean
-	}
-	if idx := strings.LastIndex(clean, ":"); idx != -1 {
-		possibleIP := strings.Trim(clean[:idx], "[]")
-		possiblePort := clean[idx+1:]
-		if _, err := strconv.Atoi(possiblePort); err == nil {
-			if net.ParseIP(possibleIP) != nil {
-				return possibleIP
-			}
-		}
-	}
-	return clean
 }

@@ -2,52 +2,16 @@ package dns
 
 import (
 	"fmt"
-	"net"
-	"strconv"
 	"strings"
 
 	"github.com/blackalex1/sentinel-core/pkg/ast"
+	shared "github.com/blackalex1/sentinel-core/pkg/common"
 	"github.com/blackalex1/sentinel-core/pkg/compiler/singbox/common"
 )
 
 // ParseHostPort splits a DNS endpoint into host and port, defaulting when missing or invalid.
 func ParseHostPort(raw string, defaultPort int) (string, int) {
-	trimmed := strings.TrimSpace(raw)
-	if host, portStr, err := net.SplitHostPort(trimmed); err == nil {
-		cleanHost := strings.Trim(host, "[]")
-		if p, pErr := strconv.Atoi(portStr); pErr == nil && p > 0 {
-			return cleanHost, p
-		}
-		return cleanHost, defaultPort
-	}
-	return strings.Trim(trimmed, "[]"), defaultPort
-}
-
-func shouldRouteRussianDNSDirect(spec *ast.ConfigSpec) bool {
-	if spec == nil || spec.Routing == nil {
-		return true
-	}
-	if spec.Routing.DefaultAction == ast.ActionDirect {
-		return true
-	}
-	for _, r := range spec.Routing.Rules {
-		if !r.IsEnabled() {
-			continue
-		}
-		isDirectRule := r.OutboundTag == "direct" || (r.OutboundTag == "" && r.Action == ast.ActionDirect)
-		if !isDirectRule {
-			continue
-		}
-		for _, d := range r.Domains {
-			dl := strings.ToLower(strings.TrimSpace(d))
-			if strings.Contains(dl, "geosite:ru") || dl == "ru" || strings.HasSuffix(dl, ".ru") ||
-				dl == "su" || strings.HasSuffix(dl, ".su") ||
-				strings.HasSuffix(dl, ".рф") || strings.Contains(dl, "xn--p1ai") {
-				return true
-			}
-		}
-	}
-	return false
+	return shared.ParseHostPort(raw, defaultPort)
 }
 
 func parseServer(tag string, serverURL string, detour string) map[string]interface{} {
@@ -231,7 +195,7 @@ func Build(spec *ast.ConfigSpec) map[string]interface{} {
 		servers = append([]map[string]interface{}{remoteServerObj}, directServerObj)
 		finalDNS = "dns-remote"
 
-		if shouldRouteRussianDNSDirect(spec) {
+		if spec.ShouldRouteRussianDNSDirect() {
 			dnsRules = append(dnsRules, map[string]interface{}{
 				"domain_suffix": []string{".ru", ".su", ".рф", ".xn--p1ai"},
 				"server":        "dns-direct",

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/blackalex1/sentinel-core/pkg/common"
 )
 
 // PingTarget specifies a single host/port destination for batch pinging
@@ -138,7 +140,7 @@ func PingThroughProxy(socksPort int, authUser, authPass, targetURL string, timeo
 	if err != nil {
 		return ProxyPingResult{Success: false, Error: cleanNetError(err)}
 	}
-	defer closeQuietly(resp.Body)
+	defer common.CloseQuietly(resp.Body)
 
 	latency := float64(time.Since(start).Microseconds()) / 1000.0
 	if resp.StatusCode >= 200 && resp.StatusCode < 400 {

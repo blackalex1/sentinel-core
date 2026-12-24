@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 
 	"github.com/blackalex1/sentinel-core/pkg/crypto"
@@ -42,8 +41,7 @@ func handleEncrypt() {
 		return
 	}
 
-	res, _ := json.Marshal(map[string]string{"payload": enc})
-	fmt.Println(string(res))
+	printJSON(map[string]string{"payload": enc})
 }
 
 func handleDecrypt() {
@@ -72,8 +70,7 @@ func handleDecrypt() {
 		return
 	}
 
-	res, _ := json.Marshal(map[string]string{"plaintext": dec})
-	fmt.Println(string(res))
+	printJSON(map[string]string{"plaintext": dec})
 }
 
 func handleKeypair() {
@@ -83,8 +80,7 @@ func handleKeypair() {
 		exitFunc(1)
 		return
 	}
-	bytes, _ := json.MarshalIndent(kp, "", "  ")
-	fmt.Println(string(bytes))
+	printJSONIndent(kp)
 }
 
 func handleVlessEnc() {
@@ -94,13 +90,11 @@ func handleVlessEnc() {
 		exitFunc(1)
 		return
 	}
-	res := map[string]any{
+	printJSONIndent(map[string]any{
 		"success":  true,
 		"x25519":   keys.X25519,
 		"mlkem768": keys.MLKEM768,
-	}
-	data, _ := json.MarshalIndent(res, "", "  ")
-	fmt.Println(string(data))
+	})
 }
 
 func handleWireGuardKeypair() {
@@ -110,14 +104,12 @@ func handleWireGuardKeypair() {
 		exitFunc(1)
 		return
 	}
-	res := map[string]any{
+	printJSONIndent(map[string]any{
 		"success":      true,
 		"privateKey":   kp.PrivateKey,
 		"publicKey":    kp.PublicKey,
 		"preSharedKey": kp.PreSharedKey,
-	}
-	bytes, _ := json.MarshalIndent(res, "", "  ")
-	fmt.Println(string(bytes))
+	})
 }
 
 func handleShadowsocksKey() {
@@ -127,29 +119,23 @@ func handleShadowsocksKey() {
 
 	key, err := crypto.GenerateShadowsocksKey(*method)
 	if err != nil {
-		out, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		fmt.Println(string(out))
-		exitFunc(1)
+		printErrorJSON(err.Error())
 		return
 	}
-	out, _ := json.Marshal(map[string]any{"success": true, "password": key})
-	fmt.Println(string(out))
+	printJSON(map[string]any{"success": true, "password": key})
 }
 
 func handleMLDSA65Keypair() {
 	kp, err := crypto.GenerateMLDSA65KeyPair()
 	if err != nil {
-		out, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		fmt.Println(string(out))
-		exitFunc(1)
+		printErrorJSON(err.Error())
 		return
 	}
-	out, _ := json.MarshalIndent(map[string]any{
+	printJSONIndent(map[string]any{
 		"success": true,
 		"seed":    kp.Seed,
 		"verify":  kp.Verify,
-	}, "", "  ")
-	fmt.Println(string(out))
+	})
 }
 
 func handleECHKeypair() {
@@ -161,20 +147,17 @@ func handleECHKeypair() {
 
 	kp, err := crypto.GenerateECHKeyPair(*serverName, *format, *outFile)
 	if err != nil {
-		out, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		fmt.Println(string(out))
-		exitFunc(1)
+		printErrorJSON(err.Error())
 		return
 	}
-	out, _ := json.MarshalIndent(map[string]any{
+	printJSONIndent(map[string]any{
 		"success":       true,
 		"serverName":    kp.ServerName,
 		"format":        kp.Format,
 		"echConfigList": kp.ECHConfigList,
 		"echServerKeys": kp.ECHServerKeys,
 		"echKeyPath":    kp.ECHKeyPath,
-	}, "", "  ")
-	fmt.Println(string(out))
+	})
 }
 
 func handleCertEnsure() {
@@ -182,26 +165,17 @@ func handleCertEnsure() {
 	reqJSON := fs.String("json", "", "CertRequest JSON")
 	_ = fs.Parse(os.Args[2:])
 
-	raw := []byte(*reqJSON)
-	if len(raw) == 0 {
-		raw, _ = io.ReadAll(os.Stdin)
-	}
 	var req crypto.CertRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
-		out, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		fmt.Println(string(out))
-		exitFunc(1)
+	if err := json.Unmarshal(readFlagOrStdin(*reqJSON), &req); err != nil {
+		printErrorJSON(err.Error())
 		return
 	}
 	st, err := crypto.EnsureSelfSignedCert(req)
 	if err != nil {
-		out, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		fmt.Println(string(out))
-		exitFunc(1)
+		printErrorJSON(err.Error())
 		return
 	}
-	out, _ := json.MarshalIndent(st, "", "  ")
-	fmt.Println(string(out))
+	printJSONIndent(st)
 }
 
 func handleCertStatus() {
@@ -209,31 +183,21 @@ func handleCertStatus() {
 	reqJSON := fs.String("json", "", "CertRequest JSON")
 	_ = fs.Parse(os.Args[2:])
 
-	raw := []byte(*reqJSON)
-	if len(raw) == 0 {
-		raw, _ = io.ReadAll(os.Stdin)
-	}
 	var req crypto.CertRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
-		out, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		fmt.Println(string(out))
-		exitFunc(1)
+	if err := json.Unmarshal(readFlagOrStdin(*reqJSON), &req); err != nil {
+		printErrorJSON(err.Error())
 		return
 	}
-	st := crypto.InspectCertStatus(req)
-	out, _ := json.MarshalIndent(st, "", "  ")
-	fmt.Println(string(out))
+	printJSONIndent(crypto.InspectCertStatus(req))
 }
 
 func handleWarpRegister() {
 	acc, err := crypto.RegisterWARPAccount()
 	if err != nil {
-		out, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		fmt.Println(string(out))
-		exitFunc(1)
+		printErrorJSON(err.Error())
 		return
 	}
-	out, _ := json.MarshalIndent(map[string]any{
+	printJSONIndent(map[string]any{
 		"success":         true,
 		"private_key":     acc.PrivateKey,
 		"public_key":      acc.PublicKey,
@@ -242,8 +206,7 @@ func handleWarpRegister() {
 		"peer_public_key": acc.PeerPublicKey,
 		"endpoint":        acc.Endpoint,
 		"reserved":        acc.Reserved,
-	}, "", "  ")
-	fmt.Println(string(out))
+	})
 }
 
 func handleCertMatches() {
@@ -252,7 +215,5 @@ func handleCertMatches() {
 	domain := fs.String("domain", "", "Hostname or IP to verify")
 	_ = fs.Parse(os.Args[2:])
 
-	matches := crypto.CertMatchesDomain(*certPath, *domain)
-	out, _ := json.Marshal(map[string]any{"matches": matches})
-	fmt.Println(string(out))
+	printJSON(map[string]any{"matches": crypto.CertMatchesDomain(*certPath, *domain)})
 }

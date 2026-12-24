@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"slices"
 	"time"
 )
 
@@ -35,7 +36,7 @@ func AggregateTraffic(metricsList ...map[string]ClientTraffic) map[string]Client
 				entry.Online = true
 			}
 			for _, ip := range t.ActiveIPs {
-				if !containsString(entry.ActiveIPs, ip) {
+				if !slices.Contains(entry.ActiveIPs, ip) {
 					entry.ActiveIPs = append(entry.ActiveIPs, ip)
 				}
 			}
@@ -44,13 +45,4 @@ func AggregateTraffic(metricsList ...map[string]ClientTraffic) map[string]Client
 	}
 
 	return aggregated
-}
-
-func containsString(slice []string, val string) bool {
-	for _, item := range slice {
-		if item == val {
-			return true
-		}
-	}
-	return false
 }

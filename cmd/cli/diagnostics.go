@@ -52,8 +52,7 @@ func handlePing() {
 	_ = pingCmd.Parse(os.Args[3:])
 
 	res := diagnostics.PingHostPort(host, *port, time.Duration(*timeoutMs)*time.Millisecond)
-	data, _ := json.MarshalIndent(res, "", "  ")
-	fmt.Println(string(data))
+	printJSONIndent(res)
 }
 
 func handleCheckProxies() {
@@ -88,8 +87,7 @@ func handleCheckProxies() {
 	}
 
 	results := diagnostics.BatchCheckProxies(proxies, *target, *port, *useTLS, time.Duration(*timeoutMs)*time.Millisecond, *concurrency)
-	data, _ := json.MarshalIndent(results, "", "  ")
-	fmt.Println(string(data))
+	printJSONIndent(results)
 }
 
 func handleBuildFailover() {
@@ -164,8 +162,7 @@ func handleCertPin() {
 		res = diagnostics.CertPinResult{Success: false, Error: "--addr or --cert-file is required"}
 	}
 
-	out, _ := json.Marshal(res)
-	fmt.Println(string(out))
+	printJSON(res)
 	if !res.Success {
 		exitFunc(1)
 	}

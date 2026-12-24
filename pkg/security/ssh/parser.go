@@ -31,9 +31,20 @@ var (
 	// sshd[12345]: Disconnected from user root 1.2.3.4 port 54321
 	sshDisconnectedRegex = regexp.MustCompile(`sshd(?:-session)?\[(\d+)\]:\s+Disconnected from (?:user\s+)?(\S+)\s+(\S+)\s+port\s+(\d+)`)
 
-	// 6. Sudo execution
+	// 6. Sudo execution (supports both "sudo:" and journald "sudo[PID]:" as well as "sudoedit")
 	// sudo:   ubuntu : TTY=pts/0 ; PWD=/home/ubuntu ; USER=root ; COMMAND=/bin/systemctl restart sing-box
-	sudoRegex = regexp.MustCompile(`sudo:\s+(\S+)\s+:.*?USER=(\S+)\s+;.*?COMMAND=(.*)`)
+	// sudo[1234]:   ubuntu : PWD=/home/ubuntu ; USER=root ; COMMAND=/usr/bin/apt update
+	sudoRegex = regexp.MustCompile(`sudo(?:edit)?(?:\[\d+\])?:\s+(\S+)\s+:.*?USER=(\S+)\s+;.*?COMMAND=(.*)`)
+
+	// 6b. PAM sudo / su auth failures without COMMAND= and alternative escalation tools (doas / FAILED SU)
+	sudoPamAuthRegex = regexp.MustCompile(`sudo(?:edit)?(?:\[\d+\])?:\s+pam_unix\(sudo[^)]*:auth\):\s+authentication failure;`)
+	suFailedRegex    = regexp.MustCompile(`su(?:\[\d+\])?:\s+FAILED SU\s+\(to\s+(\S+)\)\s+(\S+)`)
+	suPamAuthRegex   = regexp.MustCompile(`su(?:\[\d+\])?:\s+pam_unix\(su[^)]*:auth\):\s+authentication failure;`)
+	doasRunRegex     = regexp.MustCompile(`doas(?:\[\d+\])?:\s+(\S+)\s+ran command\s+(.+?)\s+as\s+(\S+?)(?:\s+from\s+.*)?$`)
+	doasFailRegex    = regexp.MustCompile(`doas(?:\[\d+\])?:\s+failed (?:command|auth) for\s+([^:\s]+)(?::\s*(.+))?$`)
+	pamUserRegex     = regexp.MustCompile(`\buser=([^\s;]+)`)
+	pamRuserRegex    = regexp.MustCompile(`\bruser=([^\s;]+)`)
+	pamLognameRegex  = regexp.MustCompile(`\blogname=([^\s;]+)`)
 
 	// 7. Proxmox VE Web GUI auth
 	// pvedaemon[1234]: <root@pam> successful auth for user 'root@pam'
@@ -147,6 +158,20 @@ func ParseAuthLine(line string) (*SSHEvent, bool) {
 		user := matches[1]
 		runAs := matches[2]
 		cmd := strings.TrimSpace(matches[3])
+		reason := ""
+		lowerClean := strings.ToLower(clean)
+		switch {
+		case strings.Contains(lowerClean, "not in sudoers"):
+			reason = "user NOT in sudoers"
+		case strings.Contains(lowerClean, "incorrect password attempt"):
+			reason = "incorrect password"
+		case strings.Contains(lowerClean, "command not allowed"):
+			reason = "command not allowed"
+		case strings.Contains(lowerClean, "not allowed to execute"):
+			reason = "not allowed to execute"
+		case strings.Contains(lowerClean, "authentication failure"):
+			reason = "authentication failure"
+		}
 
 		return &SSHEvent{
 			Timestamp: now,
@@ -155,6 +180,88 @@ func ParseAuthLine(line string) (*SSHEvent, bool) {
 			RunAs:     runAs,
 			SourceIP:  "LOCAL",
 			Command:   cmd,
+			Reason:    reason,
+			RawLine:   clean,
+		}, true
+	}
+
+	// 6b. PAM authentication failure for sudo (e.g. wrong password before COMMAND= is logged)
+	if sudoPamAuthRegex.MatchString(clean) {
+		actor := extractPAMField(clean, pamUserRegex, pamLognameRegex, pamRuserRegex)
+		if actor == "" {
+			actor = "unknown"
+		}
+		return &SSHEvent{
+			Timestamp: now,
+			Type:      EventSudoExec,
+			User:      actor,
+			RunAs:     "root",
+			SourceIP:  "LOCAL",
+			Command:   "(PAM authentication)",
+			Reason:    "authentication failure",
+			RawLine:   clean,
+		}, true
+	}
+
+	// 6c. Failed su / doas privilege escalation attempts
+	if matches := suFailedRegex.FindStringSubmatch(clean); len(matches) >= 3 {
+		runAs := matches[1]
+		user := matches[2]
+		return &SSHEvent{
+			Timestamp: now,
+			Type:      EventSudoExec,
+			User:      user,
+			RunAs:     runAs,
+			SourceIP:  "LOCAL",
+			Command:   "su",
+			Reason:    "authentication failure",
+			RawLine:   clean,
+		}, true
+	}
+	if suPamAuthRegex.MatchString(clean) {
+		actor := extractPAMField(clean, pamRuserRegex, pamLognameRegex, pamUserRegex)
+		target := extractPAMField(clean, pamUserRegex)
+		if actor == "" {
+			actor = "unknown"
+		}
+		if target == "" {
+			target = "root"
+		}
+		return &SSHEvent{
+			Timestamp: now,
+			Type:      EventSudoExec,
+			User:      actor,
+			RunAs:     target,
+			SourceIP:  "LOCAL",
+			Command:   "su",
+			Reason:    "authentication failure",
+			RawLine:   clean,
+		}, true
+	}
+	if matches := doasRunRegex.FindStringSubmatch(clean); len(matches) >= 4 {
+		return &SSHEvent{
+			Timestamp: now,
+			Type:      EventSudoExec,
+			User:      matches[1],
+			RunAs:     strings.TrimSpace(matches[3]),
+			SourceIP:  "LOCAL",
+			Command:   strings.TrimSpace(matches[2]),
+			RawLine:   clean,
+		}, true
+	}
+	if matches := doasFailRegex.FindStringSubmatch(clean); len(matches) >= 2 {
+		cmd := "(doas authentication)"
+		if len(matches) >= 3 && strings.TrimSpace(matches[2]) != "" {
+			cmd = strings.TrimSpace(matches[2])
+		}
+		return &SSHEvent{
+			Timestamp: now,
+			Type:      EventSudoExec,
+			User:      matches[1],
+			RunAs:     "root",
+			SourceIP:  "LOCAL",
+			Command:   cmd,
+			Reason:    "doas authentication failed",
 			RawLine:   clean,
 		}, true
 	}
@@ -188,4 +295,16 @@ func ParseAuthLine(line string) (*SSHEvent, bool) {
 	}
 
 	return nil, false
+}
+
+func extractPAMField(line string, patterns ...*regexp.Regexp) string {
+	for _, re := range patterns {
+		if m := re.FindStringSubmatch(line); len(m) >= 2 {
+			val := strings.TrimSpace(m[1])
+			if val != "" {
+				return val
+			}
+		}
+	}
+	return ""
 }

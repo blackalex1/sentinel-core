@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -200,7 +201,7 @@ func FetchXrayTraffic(statsAddr string) (map[string]ClientTraffic, error) {
 	for email, ips := range ipSetByUser {
 		entry := result[email]
 		for ip := range ips {
-			if !containsString(entry.ActiveIPs, ip) {
+			if !slices.Contains(entry.ActiveIPs, ip) {
 				entry.ActiveIPs = append(entry.ActiveIPs, ip)
 			}
 		}

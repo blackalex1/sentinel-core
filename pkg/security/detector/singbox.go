@@ -1,13 +1,13 @@
 package detector
 
 import (
-	"encoding/json"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
+
+	"github.com/blackalex1/sentinel-core/pkg/common"
 )
 
 var (
@@ -234,71 +234,11 @@ func (p *SingboxParser) ParseLogLine(line string) (*ParsedLogEvent, bool) {
 
 // ParseSingboxConnections parses Clash API /connections JSON into ActiveConnections.
 func ParseSingboxConnections(rawJSON []byte) ([]ActiveConnection, error) {
-	type clashConn struct {
-		ID       string `json:"id"`
-		Metadata struct {
-			User        string `json:"user"`
-			SourceIP    string `json:"sourceIP"`
-			Host        string `json:"host"`
-			Destination string `json:"destinationIP"`
-			DestPort    string `json:"destinationPort"`
-		} `json:"metadata"`
-		Upload   int64 `json:"upload"`
-		Download int64 `json:"download"`
-	}
-
-	type clashResp struct {
-		Connections []clashConn `json:"connections"`
-	}
-
-	var resp clashResp
-	if err := json.Unmarshal(rawJSON, &resp); err != nil {
-		return nil, err
-	}
-
-	var res []ActiveConnection
-	for _, c := range resp.Connections {
-		port, _ := strconv.Atoi(c.Metadata.DestPort)
-		host := c.Metadata.Host
-		if host == "" {
-			host = c.Metadata.Destination
-		}
-		user := c.Metadata.User
-		if user == "" {
-			user = c.Metadata.SourceIP
-		}
-
-		res = append(res, ActiveConnection{
-			ID:            c.ID,
-			User:          user,
-			SourceIP:      c.Metadata.SourceIP,
-			DestHost:      host,
-			DestPort:      port,
-			UploadBytes:   c.Upload,
-			DownloadBytes: c.Download,
-			StartTime:     time.Now(),
-		})
-	}
-
-	return res, nil
+	return parseClashConnectionsJSON(rawJSON, false)
 }
 
 func isIgnoredTagOrLevel(val string) bool {
-	if val == "" {
-		return true
-	}
-	upper := strings.ToUpper(val)
-	if upper == "INFO" || upper == "DEBUG" || upper == "WARN" || upper == "WARNING" || upper == "ERROR" || upper == "TRACE" || upper == "FATAL" || upper == "PANIC" {
-		return true
-	}
-	lower := strings.ToLower(val)
-	if lower == "direct" || lower == "block" || lower == "blocked" || lower == "dns" || lower == "dns-out" || lower == "dns-direct" || lower == "mixed-in" || lower == "vless-in" || lower == "ss-in" || lower == "trojan-in" || lower == "hysteria-in" || lower == "tuic-in" {
-		return true
-	}
-	if strings.HasPrefix(lower, "inbound-") && !strings.Contains(lower, "@") {
-		return true
-	}
-	return false
+	return common.IsIgnoredSingboxTagOrLevel(val, "blocked", "dns-direct")
 }
 
 func cleanProcessName(s string) string {

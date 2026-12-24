@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/blackalex1/sentinel-core/pkg/common"
 )
 
 // PublicIPInfo contains the resolved public IP and geographic metadata
@@ -277,7 +279,7 @@ func GetPublicIP(socksPort int, authUser, authPass string, timeout time.Duration
 				resChan <- fetchResult{nil, err}
 				return
 			}
-			defer closeQuietly(resp.Body)
+			defer common.CloseQuietly(resp.Body)
 
 			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 				resChan <- fetchResult{nil, fmt.Errorf("http status %d", resp.StatusCode)}
@@ -322,10 +324,4 @@ func GetPublicIP(socksPort int, authUser, authPass string, timeout time.Duration
 		lastErr = fmt.Errorf("failed to resolve public IP from all endpoints")
 	}
 	return nil, lastErr
-}
-
-func closeQuietly(c io.Closer) {
-	if c != nil {
-		_ = c.Close()
-	}
 }

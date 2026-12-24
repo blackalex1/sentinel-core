@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -275,4 +276,109 @@ func TestPanelServerCascadeDetourAndDialerProxyClosure(t *testing.T) {
 	if so["dialerProxy"] != "ob-entry" || st["dialerProxy"] != "ob-entry" {
 		t.Fatalf("expected canonical sockopt & settings dialerProxy, got st=%+v ss=%+v", st, ss)
 	}
+}
+
+func TestManualHysteria2Outbound_IsolatedFullReconcileParityAndRealityCleanup(t *testing.T) {
+	// Simulate manual HY2 panel form payload with residual VLESS REALITY fields from prior modal state / engine switch.
+	flat := map[string]interface{}{
+		"tag":           "hy2-manual",
+		"host":          "hy2.manual.example.com",
+		"port":          443,
+		"password":      "hy2-secret",
+		"portHopping":   "40000-50000",
+		"hopInterval":   "30s",
+		"upMbps":        50,
+		"downMbps":      150,
+		"obfs":          "salamander",
+		"obfsPassword":  "sal-pass",
+		"sni":           "hy2.manual.example.com",
+		"allowInsecure": false,
+		"security":      "reality",
+		"network":       "tcp",
+		"publicKey":     "stale-reality-pbk",
+		"shortId":       "1a2b",
+		"spiderX":       "/",
+		"mldsa65Verify": "stale-pqv",
+		"realitySettings": map[string]interface{}{
+			"serverName": "stale.reality.example.com",
+			"publicKey":  "stale-reality-pbk",
+		},
+	}
+
+	st, ss, prof, err := BuildCanonicalDBOutboundFromFlat("hysteria2", flat, nil, nil)
+	if err != nil {
+		t.Fatalf("BuildCanonicalDBOutboundFromFlat failed: %v", err)
+	}
+	if prof.Security != "tls" || prof.Transport != "quic" || prof.PublicKey != "" || prof.ShortID != "" || prof.SpiderX != "" || prof.Mldsa65Verify != "" {
+		t.Fatalf("expected residual REALITY fields stripped from ingested HY2 profile, got %+v", prof)
+	}
+	if ss["security"] != "tls" || ss["network"] != "quic" || ss["realitySettings"] != nil {
+		t.Fatalf("expected canonical HY2 streamSettings without realitySettings, got %+v", ss)
+	}
+	for _, forbiddenKey := range []string{"realitySettings", "publicKey", "shortId", "spiderX", "mldsa65Verify", "security", "network"} {
+		if _, exists := st[forbiddenKey]; exists {
+			t.Fatalf("expected key %q stripped from canonical HY2 settings, got %+v", forbiddenKey, st)
+		}
+	}
+
+	isolated, err := CompilePanelOutbound("sing-box", "hysteria2", st, ss, "hy2-manual")
+	if err != nil {
+		t.Fatalf("CompilePanelOutbound(sing-box, hysteria2) failed: %v", err)
+	}
+
+	snap := PanelSnapshot{
+		TargetCore: "singbox",
+		Inbounds: []PanelInboundRecord{
+			{ID: 1, Port: 12050, Protocol: "mixed", Core: "singbox", Enable: 1},
+		},
+		Outbounds: []PanelOutboundRecord{
+			{Tag: "direct", Protocol: "freedom", Enable: 1},
+			{Tag: "hy2-manual", Protocol: "hysteria2", Enable: 1, Settings: st, StreamSettings: ss},
+		},
+		RoutingRules: []PanelRoutingRule{
+			{OutboundTag: "hy2-manual", Domains: []string{"domain:example.com"}, Enable: 1},
+		},
+		Settings: PanelSettings{DNSPreset: "google", WorkDir: t.TempDir()},
+	}
+
+	fullCfgJSON, err := CompilePanelServerConfig(snap)
+	if err != nil {
+		t.Fatalf("CompilePanelServerConfig(singbox) failed: %v", err)
+	}
+	snap.TargetCore = ""
+	plan := PlanPanelReconcile(snap)
+	if !plan.Success || plan.SingboxConfigJSON == "" {
+		t.Fatalf("PlanPanelReconcile failed: success=%v warnings=%v err=%s", plan.Success, plan.Warnings, plan.Error)
+	}
+
+	extractOutboundByTag := func(cfgJSON, tag string) map[string]interface{} {
+		var parsed map[string]interface{}
+		if err := json.Unmarshal([]byte(cfgJSON), &parsed); err != nil {
+			t.Fatalf("unmarshal compiled config: %v", err)
+		}
+		for _, raw := range parsed["outbounds"].([]interface{}) {
+			m := raw.(map[string]interface{})
+			if m["tag"] == tag {
+				return m
+			}
+		}
+		t.Fatalf("missing outbound %q in config:\n%s", tag, cfgJSON)
+		return nil
+	}
+
+	isoBytes, _ := json.Marshal(isolated)
+	var isoNorm map[string]interface{}
+	_ = json.Unmarshal(isoBytes, &isoNorm)
+	fullOb := extractOutboundByTag(fullCfgJSON, "hy2-manual")
+	reconcileOb := extractOutboundByTag(plan.SingboxConfigJSON, "hy2-manual")
+
+	if !reflect.DeepEqual(isoNorm, fullOb) {
+		t.Fatalf("isolated vs full HY2 compilation mismatch:\nisolated=%+v\nfull=%+v", isoNorm, fullOb)
+	}
+	if !reflect.DeepEqual(fullOb, reconcileOb) {
+		t.Fatalf("full vs reconcile HY2 compilation mismatch:\nfull=%+v\nreconcile=%+v", fullOb, reconcileOb)
+	}
+
+	// Verify real sing-box binary check passes on the full compiled server config (including server_ports, hop_interval, obfs, up/down_mbps).
+	validateWithRealSingboxBinary(t, "ManualHY2FullReconcile", fullCfgJSON)
 }

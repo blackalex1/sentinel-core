@@ -4,11 +4,7 @@ package main
 #include <stdlib.h>
 */
 import "C"
-import (
-	"encoding/json"
-
-	"github.com/blackalex1/sentinel-core/pkg/summary"
-)
+import "github.com/blackalex1/sentinel-core/pkg/summary"
 
 //export SentinelSummarizeCoreConfig
 func SentinelSummarizeCoreConfig(core *C.char, configJSON *C.char, clientsJSON *C.char) *C.char {
@@ -24,9 +20,5 @@ func SentinelSummarizeCoreConfig(core *C.char, configJSON *C.char, clientsJSON *
 	if err != nil {
 		return marshalErrorC(err.Error())
 	}
-	b, err := json.Marshal(res)
-	if err != nil {
-		return marshalErrorC(err.Error())
-	}
-	return C.CString(string(b))
+	return marshalJSONC(res)
 }

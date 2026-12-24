@@ -66,15 +66,25 @@ func IngestPanelOutbound(protocol string, rawSettings, rawStreamSettings interfa
 
 	transport := resolveOutboundTransport(proto, streamSet, rawSet, wsSet, grpcSet, xhttpSet, huSet)
 
-	pbk := firstStr([]map[string]interface{}{realSet, rawSet}, "publicKey", "public_key", "pbk")
-	sid := firstStr([]map[string]interface{}{realSet, rawSet}, "shortId", "short_id", "sid")
-	spx := firstStr([]map[string]interface{}{realSet, rawSet}, "spiderX", "spider_x", "spx")
-	sni := extractSNI(tlsSet, realSet, hystSet, streamSet, rawSet)
-
 	security := strings.ToLower(firstStr([]map[string]interface{}{streamSet, rawSet}, "security"))
+	if !outboundSupportsReality(proto) && security == "reality" {
+		security = ""
+	}
+	allowReality := outboundSupportsReality(proto) && (security == "reality" || security == "")
+	var realSNISrc map[string]interface{}
+	var pbk, sid, spx, pqv string
+	if allowReality {
+		realSNISrc = realSet
+		pbk = firstStr([]map[string]interface{}{realSet, rawSet}, "publicKey", "public_key", "pbk")
+		sid = firstStr([]map[string]interface{}{realSet, rawSet}, "shortId", "short_id", "sid")
+		spx = firstStr([]map[string]interface{}{realSet, rawSet}, "spiderX", "spider_x", "spx")
+		pqv = firstStr([]map[string]interface{}{realSet, rawSet}, "mldsa65Verify", "pqv")
+	}
+	sni := extractSNI(tlsSet, realSNISrc, hystSet, streamSet, rawSet)
+
 	if security == "" {
 		switch {
-		case pbk != "":
+		case allowReality && pbk != "":
 			security = "reality"
 		case len(tlsSet) > 0 || sni != "" || proto == "hysteria2" || proto == "hysteria1" || proto == "tuic" || proto == "shadowtls" || proto == "anytls" || proto == "naive":
 			security = "tls"
@@ -82,8 +92,15 @@ func IngestPanelOutbound(protocol string, rawSettings, rawStreamSettings interfa
 			security = "none"
 		}
 	}
+	if security != "reality" {
+		pbk = ""
+		sid = ""
+		spx = ""
+		pqv = ""
+		realSNISrc = nil
+	}
 
-	fp := firstStr([]map[string]interface{}{realSet, tlsSet, streamSet, rawSet}, "fingerprint", "fp")
+	fp := firstStr([]map[string]interface{}{realSNISrc, tlsSet, streamSet, rawSet}, "fingerprint", "fp")
 	var alpn []string
 	for _, src := range []interface{}{tlsSet["alpn"], hystSet["alpn"], streamSet["alpn"], rawSet["alpn"]} {
 		if parsed := parseALPNList(src); len(parsed) > 0 {
@@ -209,7 +226,7 @@ func IngestPanelOutbound(protocol string, rawSettings, rawStreamSettings interfa
 		UserLevel:                paramInt(rawSet, "userLevel"),
 		SecretKey:                firstStr([]map[string]interface{}{rawSet}, "secretKey"),
 		Endpoint:                 firstStr([]map[string]interface{}{rawSet}, "endpoint"),
-		Mldsa65Verify:            firstStr([]map[string]interface{}{realSet, rawSet}, "mldsa65Verify", "pqv"),
+		Mldsa65Verify:            pqv,
 		ECHConfigList:            firstStr([]map[string]interface{}{tlsSet, rawSet}, "echConfigList"),
 		DisableSystemRoot:        paramBool(tlsSet, "disableSystemRoot") || paramBool(rawSet, "disableSystemRoot"),
 		Curves:                   parseALPNList(mapGet(tlsSet, "curves")),
@@ -249,8 +266,28 @@ func IngestPanelOutbound(protocol string, rawSettings, rawStreamSettings interfa
 	return p, nil
 }
 
+func outboundSupportsReality(proto string) bool {
+	switch strings.ToLower(strings.TrimSpace(proto)) {
+	case "vless", "trojan":
+		return true
+	default:
+		return false
+	}
+}
+
 func resolveOutboundTransport(proto string, streamSet, rawSet, wsSet, grpcSet, xhttpSet, huSet map[string]interface{}) string {
-	transport := firstStr([]map[string]interface{}{streamSet, rawSet}, "network", "transport")
+	transport := strings.ToLower(strings.TrimSpace(firstStr([]map[string]interface{}{streamSet, rawSet}, "network", "transport")))
+	switch proto {
+	case "hysteria2":
+		if transport == "hysteria" || transport == "quic" {
+			return transport
+		}
+		return "quic"
+	case "hysteria1", "tuic":
+		return "quic"
+	case "masque":
+		return "masque"
+	}
 	if transport != "" {
 		return transport
 	}
@@ -263,8 +300,6 @@ func resolveOutboundTransport(proto string, streamSet, rawSet, wsSet, grpcSet, x
 		return "xhttp"
 	case len(huSet) > 0:
 		return "httpupgrade"
-	case proto == "masque":
-		return "masque"
 	default:
 		return "tcp"
 	}
@@ -373,10 +408,10 @@ func applyOutboundAuxFields(p *ast.ServerProfile, proto string, rawSet, streamSe
 }
 
 func applyOutboundHysteriaFields(p *ast.ServerProfile, rawSet, hystSet map[string]interface{}) {
-	if up := firstStr([]map[string]interface{}{rawSet, hystSet}, "upMbps", "up_mbps", "bandwidthUp", "up"); up != "" && up != "0" {
+	if up := firstStr([]map[string]interface{}{rawSet, hystSet}, "upMbps", "up_mbps", "bandwidthUp", "up", "brutalUp", "brutal_up"); up != "" && up != "0" {
 		p.BandwidthUp = formatMbpsValue(up)
 	}
-	if down := firstStr([]map[string]interface{}{rawSet, hystSet}, "downMbps", "down_mbps", "bandwidthDown", "down"); down != "" && down != "0" {
+	if down := firstStr([]map[string]interface{}{rawSet, hystSet}, "downMbps", "down_mbps", "bandwidthDown", "down", "brutalDown", "brutal_down"); down != "" && down != "0" {
 		p.BandwidthDown = formatMbpsValue(down)
 	}
 	obfsType, obfsPwd := extractHysteriaObfs(rawSet, hystSet)
@@ -386,8 +421,10 @@ func applyOutboundHysteriaFields(p *ast.ServerProfile, rawSet, hystSet map[strin
 	if strings.TrimSpace(obfsPwd) != "" {
 		p.ObfsPassword = strings.TrimSpace(obfsPwd)
 	}
-	if ph := firstStr([]map[string]interface{}{rawSet, hystSet}, "port_hopping", "portHopping", "hop", "ports", "mport"); ph != "" {
+	if ph := firstStr([]map[string]interface{}{rawSet, hystSet}, "port_hopping", "portHopping", "server_ports", "serverPorts", "hop", "ports", "mport"); ph != "" {
 		p.PortHopping = ph
+	} else if portsList := parseALPNList(mapGet(rawSet, "server_ports", "serverPorts")); len(portsList) > 0 {
+		p.PortHopping = strings.Join(portsList, ",")
 	}
 	if hi := firstStr([]map[string]interface{}{rawSet, hystSet}, "hopInterval", "hop_interval", "hop-interval"); hi != "" {
 		p.HopInterval = hi

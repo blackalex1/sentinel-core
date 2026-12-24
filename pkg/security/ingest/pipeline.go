@@ -3,6 +3,8 @@ package ingest
 import (
 	"context"
 	"fmt"
+	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,31 +17,35 @@ import (
 
 // PipelineConfig holds configuration for the unified ingestion pipeline.
 type PipelineConfig struct {
-	VPNVMID              int      `json:"vpn_vmid"`
-	VPNVMIDs             []int    `json:"vpn_vmids"`
-	TrustedAdminIPs      []string `json:"trusted_admin_ips"`
-	ProxmoxHost          string   `json:"proxmox_host"`
-	SensitivePorts       []int    `json:"sensitive_ports"`
-	WhitelistPorts       []int    `json:"whitelist_ports"`
-	WhitelistVMIDs       []int    `json:"whitelist_vmids"`
-	Language             string   `json:"language"`
-	AutoBanScanners      bool     `json:"auto_ban_scanners"`
-	ProxmoxLogPath       string   `json:"proxmox_log_path,omitempty"`
-	AuthLogPath          string   `json:"auth_log_path,omitempty"`
-	RouterConfig         *RouterSSHConfig `json:"router_config,omitempty"`
+	VPNVMID                    int              `json:"vpn_vmid"`
+	VPNVMIDs                   []int            `json:"vpn_vmids"`
+	TrustedAdminIPs            []string         `json:"trusted_admin_ips"`
+	ProxmoxHost                string           `json:"proxmox_host"`
+	SensitivePorts             []int            `json:"sensitive_ports"`
+	WhitelistPorts             []int            `json:"whitelist_ports"`
+	VPNPorts                   []int            `json:"vpn_ports"`
+	WhitelistVMIDs             []int            `json:"whitelist_vmids"`
+	AlertVPNClientUnusualPorts bool             `json:"alert_vpn_client_unusual_ports"`
+	Language                   string           `json:"language"`
+	AutoBanScanners            bool             `json:"auto_ban_scanners"`
+	ProxmoxLogPath             string           `json:"proxmox_log_path,omitempty"`
+	ProxmoxUseJournalctl       bool             `json:"proxmox_use_journalctl,omitempty"`
+	AuthLogPath                string           `json:"auth_log_path,omitempty"`
+	RouterConfig               *RouterSSHConfig `json:"router_config,omitempty"`
 }
 
 // SecurityPipeline runs high-speed ingestion and threat evaluation across all traffic sources.
 type SecurityPipeline struct {
-	mu            sync.RWMutex
-	config        PipelineConfig
-	policy        netfilter.ClassifierPolicy
-	dispatcher    *EventDispatcher
-	threatDetector *netfilter.RouterThreatDetector
-	tailers       []*LogTailer
-	routerWatcher *RouterSSHWatcher
-	running       bool
-	cancelFn      context.CancelFunc
+	mu               sync.RWMutex
+	config           PipelineConfig
+	policy           netfilter.ClassifierPolicy
+	dispatcher       *EventDispatcher
+	threatDetector   *netfilter.RouterThreatDetector
+	tailers          []*LogTailer
+	routerWatcher    *RouterSSHWatcher
+	recentLocalConns map[string]time.Time
+	running          bool
+	cancelFn         context.CancelFunc
 }
 
 var defaultPipeline = NewSecurityPipeline(DefaultPipelineConfig())
@@ -61,8 +67,7 @@ func DefaultPipelineConfig() PipelineConfig {
 	}
 }
 
-// NewSecurityPipeline creates a new SecurityPipeline.
-func NewSecurityPipeline(cfg PipelineConfig) *SecurityPipeline {
+func buildClassifierPolicy(cfg PipelineConfig) netfilter.ClassifierPolicy {
 	policy := netfilter.DefaultClassifierPolicy()
 	policy.VPNVMID = cfg.VPNVMID
 	policy.VPNVMIDs = cfg.VPNVMIDs
@@ -74,14 +79,23 @@ func NewSecurityPipeline(cfg PipelineConfig) *SecurityPipeline {
 	if len(cfg.WhitelistPorts) > 0 {
 		policy.WhitelistPorts = cfg.WhitelistPorts
 	}
+	if len(cfg.VPNPorts) > 0 {
+		policy.VPNPorts = cfg.VPNPorts
+	}
 	policy.LXCWhitelistVMIDs = cfg.WhitelistVMIDs
+	policy.AlertVPNClientUnusualPorts = cfg.AlertVPNClientUnusualPorts
+	return policy
+}
 
+// NewSecurityPipeline creates a new SecurityPipeline.
+func NewSecurityPipeline(cfg PipelineConfig) *SecurityPipeline {
 	return &SecurityPipeline{
-		config:         cfg,
-		policy:         policy,
-		dispatcher:     GetDefaultEventDispatcher(),
-		threatDetector: netfilter.GetDefaultRouterThreatDetector(),
-		tailers:        make([]*LogTailer, 0),
+		config:           cfg,
+		policy:           buildClassifierPolicy(cfg),
+		dispatcher:       GetDefaultEventDispatcher(),
+		threatDetector:   netfilter.GetDefaultRouterThreatDetector(),
+		tailers:          make([]*LogTailer, 0),
+		recentLocalConns: make(map[string]time.Time),
 	}
 }
 
@@ -90,20 +104,26 @@ func (p *SecurityPipeline) Configure(cfg PipelineConfig) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.config = cfg
+	p.policy = buildClassifierPolicy(cfg)
+}
 
-	policy := netfilter.DefaultClassifierPolicy()
-	policy.VPNVMID = cfg.VPNVMID
-	policy.VPNVMIDs = cfg.VPNVMIDs
-	policy.TrustedAdminIPs = cfg.TrustedAdminIPs
-	policy.ProxmoxHost = cfg.ProxmoxHost
-	if len(cfg.SensitivePorts) > 0 {
-		policy.SensitivePorts = cfg.SensitivePorts
+// UpdatePolicy updates only policy parameters without touching active tailer paths.
+func (p *SecurityPipeline) UpdatePolicy(cfg PipelineConfig) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.config.VPNVMID = cfg.VPNVMID
+	p.config.VPNVMIDs = cfg.VPNVMIDs
+	p.config.TrustedAdminIPs = cfg.TrustedAdminIPs
+	p.config.ProxmoxHost = cfg.ProxmoxHost
+	p.config.SensitivePorts = cfg.SensitivePorts
+	p.config.WhitelistPorts = cfg.WhitelistPorts
+	p.config.VPNPorts = cfg.VPNPorts
+	p.config.WhitelistVMIDs = cfg.WhitelistVMIDs
+	p.config.AlertVPNClientUnusualPorts = cfg.AlertVPNClientUnusualPorts
+	if cfg.Language != "" {
+		p.config.Language = cfg.Language
 	}
-	if len(cfg.WhitelistPorts) > 0 {
-		policy.WhitelistPorts = cfg.WhitelistPorts
-	}
-	policy.LXCWhitelistVMIDs = cfg.WhitelistVMIDs
-	p.policy = policy
+	p.policy = buildClassifierPolicy(p.config)
 }
 
 // ProcessProxmoxIptablesLine ingests and classifies a raw kernel iptables line.
@@ -122,6 +142,32 @@ func (p *SecurityPipeline) ProcessProxmoxIptablesLine(line string) *SecurityEven
 		return nil
 	}
 
+	isVPNVM := ev.VMID == cfg.VPNVMID || slices.Contains(cfg.VPNVMIDs, ev.VMID)
+	connKey := fmt.Sprintf("%s|%s|%d|%d", ev.Proto, ev.Dst, ev.SPT, ev.DPT)
+	now := time.Now()
+	if ev.IsLocalProcess {
+		p.mu.Lock()
+		if p.recentLocalConns == nil {
+			p.recentLocalConns = make(map[string]time.Time)
+		}
+		if len(p.recentLocalConns) > 500 {
+			for k, ts := range p.recentLocalConns {
+				if now.Sub(ts) > 10*time.Second {
+					delete(p.recentLocalConns, k)
+				}
+			}
+		}
+		p.recentLocalConns[connKey] = now
+		p.mu.Unlock()
+	} else if isVPNVM && ev.Direction == "OUT" {
+		p.mu.RLock()
+		ts, ok := p.recentLocalConns[connKey]
+		p.mu.RUnlock()
+		if ok && now.Sub(ts) <= 10*time.Second {
+			return nil
+		}
+	}
+
 	// Classify connection
 	res := netfilter.ClassifyConnection(*ev, pol, cfg.Language)
 
@@ -133,7 +179,7 @@ func (p *SecurityPipeline) ProcessProxmoxIptablesLine(line string) *SecurityEven
 	// Try in-memory VPN client attribution
 	var clientEmail string
 	var realClientIP string
-	if ev.VMID == cfg.VPNVMID || containsInt(cfg.VPNVMIDs, ev.VMID) {
+	if ev.VMID == cfg.VPNVMID || slices.Contains(cfg.VPNVMIDs, ev.VMID) {
 		clientEmail = supervisor.GetSessionTracker().FindClientByIP(ev.Src)
 		if clientEmail == "" {
 			realClientIP = netfilter.FindRealVPNClientIP(ev.Proto, ev.Src, ev.Dst, ev.SPT, ev.DPT, "")
@@ -153,10 +199,12 @@ func (p *SecurityPipeline) ProcessProxmoxIptablesLine(line string) *SecurityEven
 		SrcPort:       ev.SPT,
 		DstHost:       ev.Dst,
 		DstPort:       ev.DPT,
-		Proto:         ev.Proto,
-		VMID:          ev.VMID,
-		Direction:     ev.Direction,
-		Reason:        res.Description,
+		Proto:          ev.Proto,
+		VMID:           ev.VMID,
+		Direction:      ev.Direction,
+		IsLocalProcess: ev.IsLocalProcess,
+		SourceScope:    ev.SourceScope,
+		Reason:         res.Description,
 		ThreatType:    res.Label,
 		ClientEmail:   clientEmail,
 		RealClientIP:  realClientIP,
@@ -167,28 +215,32 @@ func (p *SecurityPipeline) ProcessProxmoxIptablesLine(line string) *SecurityEven
 	return &secEvent
 }
 
-// ProcessRouterConntrackLine ingests a router conntrack line.
-func (p *SecurityPipeline) ProcessRouterConntrackLine(line string) *SecurityEvent {
-	if !strings.Contains(line, "[NEW]") {
+func (p *SecurityPipeline) processRouterThreatLine(
+	line, marker, idPrefix, source string,
+	parseFn func(string) *netfilter.RouterEvent,
+) *SecurityEvent {
+	if !strings.Contains(line, marker) {
 		return nil
 	}
 
-	routerEv := netfilter.ParseRouterConntrackLine(line)
+	routerEv := parseFn(line)
 	if routerEv == nil || !routerEv.IsThreat {
 		return nil
 	}
 
 	eventType := "THREAT_DETECTED"
+	riskLevel := "WARNING"
 	if routerEv.ShouldAutoBan {
 		eventType = "ROUTER_AUTOBLOCK"
+		riskLevel = "CRITICAL"
 	}
 
 	secEvent := SecurityEvent{
-		EventID:       fmt.Sprintf("rct-%d", time.Now().UnixNano()),
+		EventID:       fmt.Sprintf("%s-%d", idPrefix, time.Now().UnixNano()),
 		EventType:     eventType,
-		Source:        "router_conntrack",
+		Source:        source,
 		Timestamp:     time.Now(),
-		RiskLevel:     "WARNING",
+		RiskLevel:     riskLevel,
 		SrcIP:         routerEv.SrcIP,
 		SrcPort:       routerEv.SrcPort,
 		DstHost:       routerEv.DstHost,
@@ -199,58 +251,25 @@ func (p *SecurityPipeline) ProcessRouterConntrackLine(line string) *SecurityEven
 		ShouldAutoBan: routerEv.ShouldAutoBan,
 		RawLine:       line,
 	}
-	if routerEv.ShouldAutoBan {
-		secEvent.RiskLevel = "CRITICAL"
-	}
 
 	p.dispatcher.Emit(secEvent)
 	return &secEvent
+}
+
+// ProcessRouterConntrackLine ingests a router conntrack line.
+func (p *SecurityPipeline) ProcessRouterConntrackLine(line string) *SecurityEvent {
+	return p.processRouterThreatLine(line, "[NEW]", "rct", "router_conntrack", netfilter.ParseRouterConntrackLine)
 }
 
 // ProcessRouterIptablesLine ingests a router syslog line.
 func (p *SecurityPipeline) ProcessRouterIptablesLine(line string) *SecurityEvent {
-	if !strings.Contains(line, "ROUTER-IPS:") {
-		return nil
-	}
-
-	routerEv := netfilter.ParseRouterIptablesLine(line)
-	if routerEv == nil || !routerEv.IsThreat {
-		return nil
-	}
-
-	eventType := "THREAT_DETECTED"
-	if routerEv.ShouldAutoBan {
-		eventType = "ROUTER_AUTOBLOCK"
-	}
-
-	secEvent := SecurityEvent{
-		EventID:       fmt.Sprintf("ript-%d", time.Now().UnixNano()),
-		EventType:     eventType,
-		Source:        "router_syslog",
-		Timestamp:     time.Now(),
-		RiskLevel:     "WARNING",
-		SrcIP:         routerEv.SrcIP,
-		SrcPort:       routerEv.SrcPort,
-		DstHost:       routerEv.DstHost,
-		DstPort:       routerEv.DstPort,
-		Proto:         routerEv.Proto,
-		Reason:        routerEv.Reason,
-		ThreatType:    routerEv.ThreatType,
-		ShouldAutoBan: routerEv.ShouldAutoBan,
-		RawLine:       line,
-	}
-	if routerEv.ShouldAutoBan {
-		secEvent.RiskLevel = "CRITICAL"
-	}
-
-	p.dispatcher.Emit(secEvent)
-	return &secEvent
+	return p.processRouterThreatLine(line, "ROUTER-IPS:", "ript", "router_syslog", netfilter.ParseRouterIptablesLine)
 }
 
-// ProcessAuthLogLine ingests an SSH auth.log line for brute-force tracking.
+// ProcessAuthLogLine ingests an SSH auth.log line for stateful session tracking & event emission.
 func (p *SecurityPipeline) ProcessAuthLogLine(line string) *SecurityEvent {
-	authEv, ok := ssh.ParseAuthLine(line)
-	if !ok || authEv == nil {
+	authEv, accepted := ssh.GetDefaultSSHMonitor().ProcessScopedLineDetailed("local", line)
+	if !accepted || authEv == nil || authEv.IsDuplicate {
 		return nil
 	}
 
@@ -324,13 +343,26 @@ func (p *SecurityPipeline) Start(ctx context.Context) error {
 	subCtx, cancel := context.WithCancel(ctx)
 	p.cancelFn = cancel
 
-	// 1. Proxmox traffic tailer
+	// 1. Proxmox traffic tailer (file or journalctl fallback)
 	if p.config.ProxmoxLogPath != "" {
 		tailer := NewFileTailer(p.config.ProxmoxLogPath, func(line string) {
 			p.ProcessProxmoxIptablesLine(line)
 		})
 		p.tailers = append(p.tailers, tailer)
 		_ = tailer.Start(subCtx)
+	} else if p.config.ProxmoxUseJournalctl {
+		var cmdTailer *LogTailer
+		if _, err := exec.LookPath("stdbuf"); err == nil {
+			cmdTailer = NewCommandTailer("stdbuf", []string{"-oL", "journalctl", "-k", "-f", "-n", "0"}, func(line string) {
+				p.ProcessProxmoxIptablesLine(line)
+			})
+		} else {
+			cmdTailer = NewCommandTailer("journalctl", []string{"-k", "-f", "-n", "0"}, func(line string) {
+				p.ProcessProxmoxIptablesLine(line)
+			})
+		}
+		p.tailers = append(p.tailers, cmdTailer)
+		_ = cmdTailer.Start(subCtx)
 	}
 
 	// 2. Auth log tailer
@@ -367,17 +399,10 @@ func (p *SecurityPipeline) Stop() {
 	for _, t := range p.tailers {
 		t.Stop()
 	}
+	p.tailers = make([]*LogTailer, 0)
 	if p.routerWatcher != nil {
 		p.routerWatcher.Stop()
+		p.routerWatcher = nil
 	}
 	p.running = false
-}
-
-func containsInt(slice []int, val int) bool {
-	for _, s := range slice {
-		if s == val {
-			return true
-		}
-	}
-	return false
 }

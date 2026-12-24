@@ -5,7 +5,6 @@ package main
 */
 import "C"
 import (
-	"encoding/json"
 	"regexp"
 	"strconv"
 	"strings"
@@ -25,17 +24,15 @@ func SentinelAndroidWritePcap(filePath *C.char, rawHex *C.char, timestampMs C.lo
 		var err error
 		pktBytes, err = hexDecode(goHex)
 		if err != nil {
-			errResp, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-			return C.CString(string(errResp))
+			return marshalErrorC(err.Error())
 		}
 	}
 
 	if err := androidSec.WritePacketToPcap(goPath, pktBytes, int64(timestampMs)); err != nil {
-		errResp, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrorC(err.Error())
 	}
 
-	return C.CString(`{"success": true}`)
+	return marshalSuccessC()
 }
 
 //export SentinelAndroidSynthesizeAndWritePcap
@@ -53,27 +50,21 @@ func SentinelAndroidSynthesizeAndWritePcap(
 	payloadHex *C.char,
 	timestampMs C.longlong,
 ) *C.char {
-	goPath := safeGoString(filePath)
-	goProto := safeGoString(proto)
-	goSrcIP := safeGoString(srcIP)
-	goDstIP := safeGoString(dstIP)
 	goPayloadHex := safeGoString(payloadHex)
-
 	var payload []byte
 	if goPayloadHex != "" {
 		var err error
 		payload, err = hexDecode(goPayloadHex)
 		if err != nil {
-			errResp, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-			return C.CString(string(errResp))
+			return marshalErrorC(err.Error())
 		}
 	}
 
 	pkt := androidSec.SynthesizeRawIPv4Packet(
-		goProto,
-		goSrcIP,
+		safeGoString(proto),
+		safeGoString(srcIP),
 		int(srcPort),
-		goDstIP,
+		safeGoString(dstIP),
 		int(dstPort),
 		byte(tcpFlags),
 		uint32(seq),
@@ -82,51 +73,44 @@ func SentinelAndroidSynthesizeAndWritePcap(
 		payload,
 	)
 
-	if err := androidSec.WritePacketToPcap(goPath, pkt, int64(timestampMs)); err != nil {
-		errResp, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		return C.CString(string(errResp))
+	if err := androidSec.WritePacketToPcap(safeGoString(filePath), pkt, int64(timestampMs)); err != nil {
+		return marshalErrorC(err.Error())
 	}
 
-	return C.CString(`{"success": true}`)
+	return marshalSuccessC()
 }
 
 //export SentinelAndroidDissectPacket
 func SentinelAndroidDissectPacket(rawHex *C.char) *C.char {
-	goHex := safeGoString(rawHex)
-	pktBytes, err := hexDecode(goHex)
+	pktBytes, err := hexDecode(safeGoString(rawHex))
 	if err != nil {
-		errResp, _ := json.Marshal(map[string]any{"error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrOnlyC(err.Error())
 	}
 
 	dissected, err := androidSec.DissectPacket(pktBytes)
 	if err != nil {
-		errResp, _ := json.Marshal(map[string]any{"error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrOnlyC(err.Error())
 	}
 
-	respBytes, _ := json.Marshal(dissected)
-	return C.CString(string(respBytes))
+	return marshalJSONC(dissected)
 }
 
 //export SentinelAndroidBlockApp
 func SentinelAndroidBlockApp(pkgName *C.char) *C.char {
-	goPkg := safeGoString(pkgName)
-	if goPkg != "" {
+	if goPkg := safeGoString(pkgName); goPkg != "" {
 		androidSec.GetDefaultEngine().BlockApp(goPkg)
 		security.GetDefaultSecurityEngine().BanEntity(goPkg, security.ThreatCoreBlocked, "Quarantined by Android manager")
 	}
-	return C.CString(`{"success": true}`)
+	return marshalSuccessC()
 }
 
 //export SentinelAndroidUnblockApp
 func SentinelAndroidUnblockApp(pkgName *C.char) *C.char {
-	goPkg := safeGoString(pkgName)
-	if goPkg != "" {
+	if goPkg := safeGoString(pkgName); goPkg != "" {
 		androidSec.GetDefaultEngine().UnblockApp(goPkg)
 		security.GetDefaultSecurityEngine().UnblockEntity(goPkg)
 	}
-	return C.CString(`{"success": true}`)
+	return marshalSuccessC()
 }
 
 //export SentinelAndroidIsAppBlocked
@@ -136,59 +120,50 @@ func SentinelAndroidIsAppBlocked(pkgName *C.char) *C.char {
 	if goPkg != "" {
 		blocked = androidSec.GetDefaultEngine().IsAppBlocked(goPkg) || security.GetDefaultSecurityEngine().IsEntityBlocked(goPkg)
 	}
-	resp, _ := json.Marshal(map[string]bool{"blocked": blocked})
-	return C.CString(string(resp))
+	return marshalJSONC(map[string]bool{"blocked": blocked})
 }
 
 //export SentinelAndroidGetBlockedApps
 func SentinelAndroidGetBlockedApps() *C.char {
-	apps := androidSec.GetDefaultEngine().GetBlockedApps()
-	resp, _ := json.Marshal(map[string]any{
-		"blocked_apps":         apps,
-		"blocked_destinations": androidSec.GetDefaultEngine().GetBlockedDestinations(),
-		"blocked_ports":        androidSec.GetDefaultEngine().GetBlockedPorts(),
+	eng := androidSec.GetDefaultEngine()
+	return marshalJSONC(map[string]any{
+		"blocked_apps":         eng.GetBlockedApps(),
+		"blocked_destinations": eng.GetBlockedDestinations(),
+		"blocked_ports":        eng.GetBlockedPorts(),
 	})
-	return C.CString(string(resp))
 }
 
 //export SentinelAndroidClearThreats
 func SentinelAndroidClearThreats() *C.char {
 	androidSec.GetDefaultEngine().ClearAll()
 	security.GetDefaultSecurityEngine().UnblockAllEntities()
-	return C.CString(`{"success": true}`)
+	return marshalSuccessC()
 }
 
 //export SentinelAndroidPushLog
 func SentinelAndroidPushLog(logJSON *C.char) *C.char {
-	goJSON := safeGoString(logJSON)
-	var entry androidSec.AndroidLogEntry
-	if err := json.Unmarshal([]byte(goJSON), &entry); err != nil {
-		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
-		return C.CString(string(errResp))
+	entry, errPtr := unmarshalReqErrOnlyC[androidSec.AndroidLogEntry](logJSON)
+	if errPtr != nil {
+		return errPtr
 	}
 	androidSec.GetGlobalLogBuffer().Push(entry)
-	return C.CString(`{"success": true}`)
+	return marshalSuccessC()
 }
 
 //export SentinelAndroidGetLogs
 func SentinelAndroidGetLogs(limit C.int, offset C.int, portFilter C.int, query *C.char) *C.char {
-	q := safeGoString(query)
-	logs := androidSec.GetGlobalLogBuffer().GetLogs(int(limit), int(offset), int(portFilter), q)
-	respBytes, _ := json.Marshal(logs)
-	return C.CString(string(respBytes))
+	return marshalJSONC(androidSec.GetGlobalLogBuffer().GetLogs(int(limit), int(offset), int(portFilter), safeGoString(query)))
 }
 
 //export SentinelAndroidGetLogStats
 func SentinelAndroidGetLogStats() *C.char {
-	stats := androidSec.GetGlobalLogBuffer().GetStats()
-	respBytes, _ := json.Marshal(stats)
-	return C.CString(string(respBytes))
+	return marshalJSONC(androidSec.GetGlobalLogBuffer().GetStats())
 }
 
 //export SentinelAndroidClearLogs
 func SentinelAndroidClearLogs() *C.char {
 	androidSec.GetGlobalLogBuffer().Clear()
-	return C.CString(`{"success": true}`)
+	return marshalSuccessC()
 }
 
 var xrayConnRegex = regexp.MustCompile(`(?i)(?:from\s+)?(tcp|udp):(\[[a-fA-F0-9:]+\]|[^\s:]+):(\d+)\s+accepted\s+(?:tcp|udp):(\[[a-fA-F0-9:]+\]|[^\s:]+):(\d+)`)
@@ -207,7 +182,7 @@ func SentinelAndroidParseConnectionLog(logLine *C.char) *C.char {
 
 	isHotspot, sourceType := android.ClassifySource(srcIP)
 
-	res := map[string]any{
+	return marshalJSONC(map[string]any{
 		"protocol":    strings.ToUpper(matches[1]),
 		"src_ip":      srcIP,
 		"src_port":    srcPort,
@@ -215,8 +190,6 @@ func SentinelAndroidParseConnectionLog(logLine *C.char) *C.char {
 		"dest_port":   destPort,
 		"is_hotspot":  isHotspot,
 		"source_type": sourceType,
-	}
-	bytes, _ := json.Marshal(res)
-	return C.CString(string(bytes))
+	})
 }
 

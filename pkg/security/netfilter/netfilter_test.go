@@ -46,6 +46,20 @@ func TestParseIptablesLine(t *testing.T) {
 	if ev4 != nil {
 		t.Errorf("expected multicast line to be ignored, got %+v", ev4)
 	}
+
+	// 5. Per-VMID VPN local out prefix overrides fallback vpnVMID
+	line5 := "May 30 16:45:10 proxmox kernel: [12345.67] LXC_VPN_LOCAL_OUT_109: IN= OUT=eth0 SRC=10.0.0.109 DST=1.1.1.1 PROTO=UDP SPT=53000 DPT=53"
+	ev5 := ParseIptablesLine(line5, 100)
+	if ev5 == nil || ev5.VMID != 109 || !ev5.IsLocalProcess || ev5.Direction != "OUT" {
+		t.Errorf("expected LXC_VPN_LOCAL_OUT_109 to parse VMID=109, got %+v", ev5)
+	}
+
+	// 6. Remote VPS prefix sets source_scope=vps
+	line6 := "May 30 16:45:10 vps kernel: [12345.67] REMOTE_CONN_OUT: IN= OUT=eth0 SRC=198.51.100.50 DST=203.0.113.10 PROTO=TCP SPT=51234 DPT=4444"
+	ev6 := ParseIptablesLine(line6, 100)
+	if ev6 == nil || ev6.SourceScope != "vps" || ev6.Direction != "OUT" || ev6.DPT != 4444 {
+		t.Errorf("expected REMOTE_CONN_OUT with source_scope=vps, got %+v", ev6)
+	}
 }
 
 func TestClassifyConnection(t *testing.T) {
@@ -124,6 +138,35 @@ func TestClassifyConnection(t *testing.T) {
 	res5 := testClassifyHelper(ev5, policy)
 	if res5.RiskLevel != LevelCritical {
 		t.Errorf("expected CRITICAL for VPN client attack, got %s (%s)", res5.RiskLevel, res5.Label)
+	}
+
+	// 6. Host IN on custom sensitive port 5432 -> CRITICAL from internet
+	ev6 := IptablesEvent{
+		VMID:      0,
+		Direction: "IN",
+		Proto:     "TCP",
+		Src:       "203.0.113.9",
+		Dst:       "192.168.1.120",
+		DPT:       5432,
+	}
+	res6 := testClassifyHelper(ev6, policy)
+	if res6.RiskLevel != LevelCritical {
+		t.Errorf("expected CRITICAL for Host IN custom sensitive port 5432, got %s (%s)", res6.RiskLevel, res6.Label)
+	}
+
+	// 7. Remote VPS OUT to unusual port -> WARNING
+	ev7 := IptablesEvent{
+		VMID:        0,
+		Direction:   "OUT",
+		Proto:       "TCP",
+		Src:         "198.51.100.50",
+		Dst:         "203.0.113.10",
+		DPT:         4444,
+		SourceScope: "vps",
+	}
+	res7 := testClassifyHelper(ev7, policy)
+	if res7.RiskLevel != LevelWarning {
+		t.Errorf("expected WARNING for VPS unusual outbound port 4444, got %s (%s)", res7.RiskLevel, res7.Label)
 	}
 }
 
@@ -267,5 +310,35 @@ func TestRouterThreatDetector_ConfigurableAndPerTargetLimit(t *testing.T) {
 		t.Fatalf("expected custom sensitive port 5432 to be flagged as sensitive_port threat, got: %+v", evDB1)
 	}
 }
+
+func TestRulesParser_IptablesSave_RouterBlocks_And_Validation(t *testing.T) {
+	saveTxt := "*filter\n" +
+		"-A INPUT -p tcp -m multiport --dports 22,8006 -m comment --comment \"AEGIS-IPS-LOG\" -j LOG --log-prefix \"HOST_CONN: \"\n" +
+		"-A OUTPUT -d 203.0.113.5 -m comment --comment \"AEGIS-TEMP-BLOCK\" -j DROP\n" +
+		"-A INPUT -s 1.2.3.4 -j DROP\n" +
+		"COMMIT\n"
+	delLogs := ExtractIptablesDeleteArgs(saveTxt, "iptables", "AEGIS-IPS-LOG", []string{"HOST_CONN:"})
+	if len(delLogs) != 1 || delLogs[0][0] != "iptables" || delLogs[0][1] != "-D" || delLogs[0][2] != "INPUT" {
+		t.Fatalf("unexpected log delete args: %+v", delLogs)
+	}
+
+	routerOut := `
+-A INPUT -s 192.168.1.50/32 -m comment --comment "ROUTER-IPS-BLOCK" -j DROP
+ip saddr 192.168.1.60 counter packets 0 bytes 0 drop comment "ROUTER-IPS-BLOCK"
+-A FORWARD -s 192.168.1.70 -j DROP
+`
+	blocked := ExtractRouterBlockedIPs(routerOut)
+	if len(blocked["192.168.1.50"]) != 1 || len(blocked["192.168.1.60"]) != 1 || len(blocked["192.168.1.70"]) != 1 {
+		t.Fatalf("unexpected router blocked IPs: %+v", blocked)
+	}
+
+	if got, err := ValidateIPOrPortRule("[2001:0db8::1]:8443"); err != nil || got != "[2001:db8::1]:8443" {
+		t.Fatalf("unexpected IPv6:port validation: %q %v", got, err)
+	}
+	if _, err := ValidateIPNoZone("fe80::1%eth0"); err == nil {
+		t.Fatalf("expected zone ID IP to fail strict ValidateIPNoZone")
+	}
+}
+
 
 

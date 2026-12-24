@@ -176,18 +176,6 @@ func buildInboundResolveRules(spec *ast.ConfigSpec) []map[string]interface{} {
 	return rules
 }
 
-func hasCustomOutboundTag(spec *ast.ConfigSpec, tag string) bool {
-	if spec == nil || spec.Routing == nil || tag == "" {
-		return false
-	}
-	for _, ob := range spec.Routing.Outbounds {
-		if t, _ := ob["tag"].(string); t == tag {
-			return true
-		}
-	}
-	return false
-}
-
 func resolveDownloadDetourAndFinal(spec *ast.ConfigSpec, isDirect bool) (string, string) {
 	defaultFinal := ""
 	if spec.Routing != nil {

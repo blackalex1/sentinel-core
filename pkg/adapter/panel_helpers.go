@@ -4,57 +4,28 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+
+	"github.com/blackalex1/sentinel-core/pkg/common"
 )
 
 func parseJSONOrMap(raw interface{}) map[string]interface{} {
-	switch v := raw.(type) {
-	case map[string]interface{}:
-		if v == nil {
-			return map[string]interface{}{}
-		}
-		return v
-	case string:
-		tr := strings.TrimSpace(v)
-		if tr == "" {
-			return map[string]interface{}{}
-		}
-		var out map[string]interface{}
-		if err := json.Unmarshal([]byte(tr), &out); err == nil && out != nil {
-			return out
-		}
+	if m := common.ParseMapOrJSON(raw); m != nil {
+		return m
 	}
 	return map[string]interface{}{}
 }
 
 func mapGet(m map[string]interface{}, keys ...string) interface{} {
-	for _, k := range keys {
-		if v, ok := m[k]; ok && v != nil {
-			return v
-		}
-	}
-	return nil
+	return common.FirstMapVal(m, keys...)
 }
 
 func strVal(v interface{}) string {
-	switch x := v.(type) {
-	case string:
-		return strings.TrimSpace(x)
-	case float64:
-		if x == float64(int64(x)) {
-			return strconv.FormatInt(int64(x), 10)
-		}
-		return strconv.FormatFloat(x, 'f', -1, 64)
-	case int:
-		return strconv.Itoa(x)
-	case int64:
-		return strconv.FormatInt(x, 10)
-	case bool:
-		if x {
-			return "true"
-		}
-		return "false"
+	switch v.(type) {
+	case string, float64, int, int64, bool, json.Number:
+		return strings.TrimSpace(common.ToStr(v))
+	default:
+		return ""
 	}
-	return ""
 }
 
 func firstStr(maps []map[string]interface{}, keys ...string) string {
@@ -175,44 +146,26 @@ func extractSNI(tlsSet, realSet, hystSet, streamSet, rawSet map[string]interface
 }
 
 func isEnabledFlag(v interface{}, defaultTrue bool) bool {
-	if v == nil {
-		return defaultTrue
-	}
-	switch x := v.(type) {
-	case bool:
-		return x
-	case int:
-		return x != 0
-	case int64:
-		return x != 0
-	case float64:
-		return x != 0
-	case string:
-		l := strings.ToLower(strings.TrimSpace(x))
-		if l == "false" || l == "0" || l == "no" {
-			return false
-		}
-		if l == "true" || l == "1" || l == "yes" {
-			return true
-		}
+	if b, ok := common.ToBool(v); ok {
+		return b
 	}
 	return defaultTrue
 }
 
-func inboundStreamMap(ib PanelInboundRecord) map[string]interface{} {
-	m := parseJSONOrMap(ib.StreamCamel)
+func pickStreamMap(camelVal, snakeVal interface{}) map[string]interface{} {
+	m := parseJSONOrMap(camelVal)
 	if len(m) == 0 {
-		m = parseJSONOrMap(ib.StreamSettings)
+		m = parseJSONOrMap(snakeVal)
 	}
 	return m
 }
 
+func inboundStreamMap(ib PanelInboundRecord) map[string]interface{} {
+	return pickStreamMap(ib.StreamCamel, ib.StreamSettings)
+}
+
 func outboundStreamMap(ob PanelOutboundRecord) map[string]interface{} {
-	m := parseJSONOrMap(ob.StreamCamel)
-	if len(m) == 0 {
-		m = parseJSONOrMap(ob.StreamSettings)
-	}
-	return m
+	return pickStreamMap(ob.StreamCamel, ob.StreamSettings)
 }
 
 func formatMbpsValue(raw string) string {

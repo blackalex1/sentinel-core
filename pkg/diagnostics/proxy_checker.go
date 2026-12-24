@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/blackalex1/sentinel-core/pkg/ast"
+	"github.com/blackalex1/sentinel-core/pkg/common"
 	"github.com/blackalex1/sentinel-core/pkg/parser"
 )
 
@@ -41,7 +42,7 @@ func CheckSocks5DirectWithAuth(proxyHostPort, username, password, targetHost str
 	if err != nil {
 		return false, 0, err
 	}
-	defer closeQuietly(conn)
+	defer common.CloseQuietly(conn)
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 
 	// 1. SOCKS5 greeting (no auth, plus user/pass if credentials are supplied)
@@ -127,7 +128,7 @@ func CheckSocks5DirectWithAuth(proxyHostPort, username, password, targetHost str
 		if err := tlsConn.Handshake(); err != nil {
 			return false, 0, err
 		}
-		defer closeQuietly(tlsConn)
+		defer common.CloseQuietly(tlsConn)
 		httpReq := fmt.Sprintf("GET / HTTP/1.1\r\nHost: %s\r\nUser-Agent: Mozilla/5.0\r\nConnection: close\r\n\r\n", targetHost)
 		if _, err := tlsConn.Write([]byte(httpReq)); err != nil {
 			return false, 0, err
@@ -176,12 +177,12 @@ func CheckHTTPProxyDirect(proxyHostPort, username, password, targetHost string, 
 		})
 		_ = tlsConn.SetDeadline(time.Now().Add(timeout))
 		if err := tlsConn.Handshake(); err != nil {
-			closeQuietly(rawConn)
+			common.CloseQuietly(rawConn)
 			return false, 0, err
 		}
 		conn = tlsConn
 	}
-	defer closeQuietly(conn)
+	defer common.CloseQuietly(conn)
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 
 	targetAddr := net.JoinHostPort(targetHost, fmt.Sprintf("%d", targetPort))
@@ -222,7 +223,7 @@ func CheckHTTPProxyDirect(proxyHostPort, username, password, targetHost string, 
 		if err := tlsConn.Handshake(); err != nil {
 			return false, 0, err
 		}
-		defer closeQuietly(tlsConn)
+		defer common.CloseQuietly(tlsConn)
 	}
 	return true, float64(time.Since(start).Microseconds()) / 1000.0, nil
 }
@@ -243,7 +244,7 @@ func CheckVLESSRealityProbe(profile *ast.ServerProfile, timeout time.Duration) (
 		if err != nil {
 			return false, 0, err
 		}
-		defer closeQuietly(udpConn)
+		defer common.CloseQuietly(udpConn)
 		_ = udpConn.SetDeadline(time.Now().Add(timeout))
 		// Send minimal non-empty UDP datagram; closed ports return ICMP port-unreachable on Read/Write.
 		probe := make([]byte, 32)
@@ -267,7 +268,7 @@ func CheckVLESSRealityProbe(profile *ast.ServerProfile, timeout time.Duration) (
 	if err != nil {
 		return false, 0, err
 	}
-	defer closeQuietly(conn)
+	defer common.CloseQuietly(conn)
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 
 	if profile.Security == "none" || profile.Security == "" {
@@ -317,7 +318,7 @@ func CheckVLESSRealityProbe(profile *ast.ServerProfile, timeout time.Duration) (
 			return false, 0, err
 		}
 	}
-	defer closeQuietly(tlsConn)
+	defer common.CloseQuietly(tlsConn)
 
 	latency := float64(time.Since(start).Microseconds()) / 1000.0
 	return true, latency, nil

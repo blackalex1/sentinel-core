@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/blackalex1/sentinel-core/pkg/sysproc"
 )
 
 // ICMPResult represents the result of a single OS ICMP ping invocation.
@@ -50,7 +52,7 @@ func PingICMP(host string, timeout time.Duration) ICMPResult {
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "ping", args...)
-	applyHiddenWindowAttr(cmd)
+	sysproc.HideWindow(cmd)
 
 	var stdoutBuf, stderrBuf bytes.Buffer
 	cmd.Stdout = &stdoutBuf

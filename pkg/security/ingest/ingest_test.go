@@ -239,3 +239,36 @@ func TestRouterSSH_BuildSSHArgs_SecurityValidation(t *testing.T) {
 	}
 }
 
+func TestSecurityPipeline_VPNLocalOutDedup_And_UpdatePolicy(t *testing.T) {
+	cfg := DefaultPipelineConfig()
+	cfg.VPNVMID = 105
+	cfg.VPNVMIDs = []int{105}
+	p := NewSecurityPipeline(cfg)
+	p.dispatcher.Clear()
+
+	// 1. LXC_VPN_LOCAL_OUT_105 records local connection in dedup cache
+	localLine := "Dec 20 15:00:00 pve kernel: [12.3] LXC_VPN_LOCAL_OUT_105: IN= OUT=eth0 SRC=10.10.105.2 DST=93.184.216.34 LEN=60 PROTO=TCP SPT=51234 DPT=4444"
+	evLocal := p.ProcessProxmoxIptablesLine(localLine)
+	if evLocal == nil || !evLocal.IsLocalProcess {
+		t.Fatalf("expected IsLocalProcess=true alert event, got %+v", evLocal)
+	}
+
+	// 2. Duplicate forwarded packet on veth105i0 with same 4-tuple within 10s must be deduplicated
+	fwdLine := "Dec 20 15:00:01 pve kernel: [12.4] LXC_CONN_OUT: IN=vmbr1 OUT=eth0 PHYSIN=veth105i0 SRC=10.10.105.2 DST=93.184.216.34 LEN=60 PROTO=TCP SPT=51234 DPT=4444"
+	evDup := p.ProcessProxmoxIptablesLine(fwdLine)
+	if evDup != nil {
+		t.Fatalf("expected forwarded VPN packet matching recent local conn to be deduplicated, got %+v", evDup)
+	}
+
+	// 3. UpdatePolicy adds new sensitive port 5432 cleanly
+	cfg2 := DefaultPipelineConfig()
+	cfg2.SensitivePorts = []int{22, 5432, 8006}
+	p.UpdatePolicy(cfg2)
+	hostDB := "Dec 20 15:00:02 pve kernel: [12.5] HOST_CONN: IN=eth0 OUT= SRC=203.0.113.8 DST=192.168.1.100 LEN=60 PROTO=TCP SPT=40000 DPT=5432"
+	evDB := p.ProcessProxmoxIptablesLine(hostDB)
+	if evDB == nil || evDB.RiskLevel != "CRITICAL" {
+		t.Fatalf("expected CRITICAL alert after UpdatePolicy added port 5432, got %+v", evDB)
+	}
+}
+
+

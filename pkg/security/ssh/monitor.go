@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,19 +32,30 @@ type JournalLogger interface {
 // SSHMonitor manages real-time tracking of SSH logins, logouts, and brute-force attempts.
 type SSHMonitor struct {
 	mu             sync.RWMutex
-	activeSessions map[int]*SSHSession // Keyed by SSHD PID
-	recentCloses   map[string]time.Time // Deduplication cache: "pid:user" -> timestamp
-	failedAttempts map[string]int      // IP -> failed attempts count
+	activeSessions map[int]*SSHSession    // Keyed by SSHD PID (unscoped compat)
+	scopedSessions map[string]*SSHSession // Keyed by "scope|pid"
+	recentCloses   map[string]time.Time   // Deduplication cache -> timestamp
+	recentSudo     map[string]time.Time   // Sudo deduplication cache -> timestamp
+	failedAttempts map[string]int         // IP (or scope|IP) -> failed attempts count
 	eventBus       *events.EventBus
 	journal        JournalLogger
 	onEventHooks   []func(event SSHEvent)
+}
+
+var defaultSSHMonitor = NewSSHMonitor(nil)
+
+// GetDefaultSSHMonitor returns the process-wide default SSHMonitor singleton.
+func GetDefaultSSHMonitor() *SSHMonitor {
+	return defaultSSHMonitor
 }
 
 // NewSSHMonitor creates a new SSH activity monitor.
 func NewSSHMonitor(journal JournalLogger) *SSHMonitor {
 	return &SSHMonitor{
 		activeSessions: make(map[int]*SSHSession),
+		scopedSessions: make(map[string]*SSHSession),
 		recentCloses:   make(map[string]time.Time),
+		recentSudo:     make(map[string]time.Time),
 		failedAttempts: make(map[string]int),
 		eventBus:       events.GetGlobalBus(),
 		journal:        journal,
@@ -60,6 +72,50 @@ func (m *SSHMonitor) OnEvent(fn func(event SSHEvent)) {
 
 // ProcessLogLine processes a single log line from auth.log / secure / journalctl.
 func (m *SSHMonitor) ProcessLogLine(line string) (*SSHEvent, bool) {
+	ev, accepted := m.ProcessScopedLineDetailed("", line)
+	if !accepted || ev == nil {
+		return nil, false
+	}
+	return ev, true
+}
+
+// ResetScope clears cached session, dedup, and attempt state for a given node scope (or all scopes if empty).
+func (m *SSHMonitor) ResetScope(scope string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if scope == "" {
+		m.activeSessions = make(map[int]*SSHSession)
+		m.scopedSessions = make(map[string]*SSHSession)
+		m.recentCloses = make(map[string]time.Time)
+		m.recentSudo = make(map[string]time.Time)
+		m.failedAttempts = make(map[string]int)
+		return
+	}
+	prefix := scope + "|"
+	for k := range m.scopedSessions {
+		if strings.HasPrefix(k, prefix) {
+			delete(m.scopedSessions, k)
+		}
+	}
+	for k := range m.recentCloses {
+		if strings.HasPrefix(k, prefix) {
+			delete(m.recentCloses, k)
+		}
+	}
+	for k := range m.recentSudo {
+		if strings.HasPrefix(k, prefix) {
+			delete(m.recentSudo, k)
+		}
+	}
+	for k := range m.failedAttempts {
+		if strings.HasPrefix(k, prefix) {
+			delete(m.failedAttempts, k)
+		}
+	}
+}
+
+// ProcessScopedLineDetailed processes a single log line within a host/container scope, returning the event even when IsDuplicate is true.
+func (m *SSHMonitor) ProcessScopedLineDetailed(scope, line string) (*SSHEvent, bool) {
 	event, ok := ParseAuthLine(line)
 	if !ok || event == nil {
 		return nil, false
@@ -69,6 +125,10 @@ func (m *SSHMonitor) ProcessLogLine(line string) (*SSHEvent, bool) {
 	defer m.mu.Unlock()
 
 	now := time.Now()
+	scopePrefix := ""
+	if scope != "" {
+		scopePrefix = scope + "|"
+	}
 
 	switch event.Type {
 	case EventSSHLogin:
@@ -83,10 +143,14 @@ func (m *SSHMonitor) ProcessLogLine(line string) (*SSHEvent, bool) {
 			LoginTime:      now,
 		}
 		if event.PID > 0 {
-			m.activeSessions[event.PID] = sess
+			if scope == "" {
+				m.activeSessions[event.PID] = sess
+			} else {
+				m.scopedSessions[fmt.Sprintf("%s%d", scopePrefix, event.PID)] = sess
+			}
 		}
 		// Reset failed attempts for this IP on success
-		delete(m.failedAttempts, event.SourceIP)
+		delete(m.failedAttempts, scopePrefix+event.SourceIP)
 
 		// Record in journal
 		if m.journal != nil {
@@ -104,15 +168,43 @@ func (m *SSHMonitor) ProcessLogLine(line string) (*SSHEvent, bool) {
 		}
 
 	case EventSSHLogout:
-		// Check for close deduplication (within 3 seconds)
-		dedupKey := fmt.Sprintf("%d:%s", event.PID, event.User)
-		if lastClose, exists := m.recentCloses[dedupKey]; exists && now.Sub(lastClose) < 3*time.Second {
-			return nil, false
+		candidateKeys := make([]string, 0, 4)
+		if event.PID > 0 {
+			candidateKeys = append(candidateKeys, fmt.Sprintf("%spid:%d", scopePrefix, event.PID))
+			candidateKeys = append(candidateKeys, fmt.Sprintf("%s%d:%s", scopePrefix, event.PID, event.User))
 		}
-		m.recentCloses[dedupKey] = now
+		if event.User != "" && event.User != "root" {
+			candidateKeys = append(candidateKeys, fmt.Sprintf("%suser:%s", scopePrefix, event.User))
+		}
+		if event.SourceIP != "" {
+			candidateKeys = append(candidateKeys, fmt.Sprintf("%sip:%s", scopePrefix, event.SourceIP))
+		}
+		for _, k := range candidateKeys {
+			if lastClose, exists := m.recentCloses[k]; exists && now.Sub(lastClose) < 3*time.Second {
+				event.IsDuplicate = true
+				return event, false
+			}
+		}
+		for _, k := range candidateKeys {
+			m.recentCloses[k] = now
+		}
 
 		// Calculate session duration if session was tracked
-		if sess, exists := m.activeSessions[event.PID]; exists {
+		var sess *SSHSession
+		var exists bool
+		sessKey := fmt.Sprintf("%s%d", scopePrefix, event.PID)
+		if scope == "" {
+			sess, exists = m.activeSessions[event.PID]
+			if exists {
+				delete(m.activeSessions, event.PID)
+			}
+		} else {
+			sess, exists = m.scopedSessions[sessKey]
+			if exists {
+				delete(m.scopedSessions, sessKey)
+			}
+		}
+		if exists && sess != nil {
 			dur := now.Sub(sess.LoginTime)
 			event.DurationSec = int64(dur.Seconds())
 			event.Duration = formatDuration(dur)
@@ -122,7 +214,6 @@ func (m *SSHMonitor) ProcessLogLine(line string) (*SSHEvent, bool) {
 			if event.User == "" {
 				event.User = sess.User
 			}
-			delete(m.activeSessions, event.PID)
 		}
 
 		// Record in journal
@@ -140,11 +231,28 @@ func (m *SSHMonitor) ProcessLogLine(line string) (*SSHEvent, bool) {
 			)
 		}
 
-	case EventSSHFailedAuth:
-		m.failedAttempts[event.SourceIP]++
-		count := m.failedAttempts[event.SourceIP]
+	case EventSudoExec:
+		sudoKey := scopePrefix + "sudo|" + event.RawLine
+		if lastTS, exists := m.recentSudo[sudoKey]; exists && now.Sub(lastTS) < 2*time.Second {
+			event.IsDuplicate = true
+			return event, false
+		}
+		m.recentSudo[sudoKey] = now
+		if len(m.recentSudo) > 1000 {
+			for k, tSudo := range m.recentSudo {
+				if now.Sub(tSudo) > 10*time.Second {
+					delete(m.recentSudo, k)
+				}
+			}
+		}
 
-		// Escalation: If >= 5 failed attempts, mark as brute force
+	case EventSSHFailedAuth:
+		failKey := scopePrefix + event.SourceIP
+		m.failedAttempts[failKey]++
+		count := m.failedAttempts[failKey]
+		event.FailedCount = count
+
+		// Record escalation in internal journal if configured
 		if count >= 5 && m.journal != nil {
 			_ = m.journal.LogIncident(
 				"SSH_BRUTE_FORCE",

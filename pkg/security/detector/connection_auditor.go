@@ -177,6 +177,10 @@ func (ca *ConnectionAuditor) AuditConnections(connections []ActiveConnection) Co
 
 // ParseClashConnectionsJSON parses raw Clash API /connections JSON payload into structured ActiveConnections.
 func ParseClashConnectionsJSON(rawJSON []byte) ([]ActiveConnection, error) {
+	return parseClashConnectionsJSON(rawJSON, true)
+}
+
+func parseClashConnectionsJSON(rawJSON []byte, trimBrackets bool) ([]ActiveConnection, error) {
 	// Simple structure mapper for Clash API format
 	type clashConn struct {
 		ID       string `json:"id"`
@@ -200,6 +204,7 @@ func ParseClashConnectionsJSON(rawJSON []byte) ([]ActiveConnection, error) {
 		return nil, err
 	}
 
+	now := time.Now()
 	var res []ActiveConnection
 	for _, c := range resp.Connections {
 		p, _ := strconv.Atoi(c.Metadata.DestPort)
@@ -211,16 +216,22 @@ func ParseClashConnectionsJSON(rawJSON []byte) ([]ActiveConnection, error) {
 		if user == "" {
 			user = c.Metadata.SourceIP
 		}
+		srcIP := c.Metadata.SourceIP
+		if trimBrackets {
+			user = strings.Trim(user, "[]")
+			srcIP = strings.Trim(srcIP, "[]")
+			host = strings.Trim(host, "[]")
+		}
 
 		res = append(res, ActiveConnection{
 			ID:            c.ID,
-			User:          strings.Trim(user, "[]"),
-			SourceIP:      strings.Trim(c.Metadata.SourceIP, "[]"),
-			DestHost:      strings.Trim(host, "[]"),
+			User:          user,
+			SourceIP:      srcIP,
+			DestHost:      host,
 			DestPort:      p,
 			UploadBytes:   c.Upload,
 			DownloadBytes: c.Download,
-			StartTime:     time.Now(),
+			StartTime:     now,
 		})
 	}
 

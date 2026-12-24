@@ -20,6 +20,8 @@ type SecurityEvent struct {
 	Proto          string    `json:"proto"`
 	VMID           int       `json:"vmid,omitempty"`
 	Direction      string    `json:"direction,omitempty"` // IN, OUT
+	IsLocalProcess bool      `json:"is_local_process,omitempty"`
+	SourceScope    string    `json:"source_scope,omitempty"`
 	Reason         string    `json:"reason"`
 	ThreatType     string    `json:"threat_type,omitempty"`
 	ShouldAutoBan  bool      `json:"should_autoban"`

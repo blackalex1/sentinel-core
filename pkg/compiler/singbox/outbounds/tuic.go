@@ -147,23 +147,6 @@ func compileRawTUICOutbound(tag string, sMap, tsMap map[string]interface{}) map[
 		}
 	}
 	hydrateRawServerProfileTLS(node, sMap, tsMap)
-	if tsMap != nil {
-		if tlsSet, ok := tsMap["tlsSettings"].(map[string]interface{}); ok {
-			if sn, ok := tlsSet["serverName"].(string); ok && sn != "" {
-				node.SNI = sn
-			}
-			if ins, ok := tlsSet["allowInsecure"].(bool); ok {
-				node.Insecure = ins
-			}
-			if alpnRaw, ok := tlsSet["alpn"].([]interface{}); ok {
-				for _, item := range alpnRaw {
-					if a, ok := item.(string); ok && a != "" {
-						node.ALPN = append(node.ALPN, a)
-					}
-				}
-			}
-		}
-	}
 	applyRawDialerFieldsToNode(node, sMap, tsMap)
 	return buildTUICOutboundMap(tag, node)
 }

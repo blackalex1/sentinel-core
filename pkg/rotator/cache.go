@@ -4,10 +4,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/blackalex1/sentinel-core/pkg/common"
 )
 
 var cacheFileMu sync.Mutex
@@ -73,14 +74,11 @@ func SaveCachedNodes(cachePath string, uris []string, excludeURI string) error {
 
 	cacheFileMu.Lock()
 	defer cacheFileMu.Unlock()
-	if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err != nil {
-		return err
-	}
 	data, err := json.MarshalIndent(combined, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(cachePath, data, 0o644)
+	return common.WriteFileAtomic(cachePath, data, 0o644)
 }
 
 // RefreshDiskCache passively fetches Tier 1 & Tier 2 lists and updates cached URIs without port scanning.

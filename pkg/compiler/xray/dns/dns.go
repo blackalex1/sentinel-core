@@ -25,33 +25,6 @@ func extractBootstrapDomain(spec *ast.ConfigSpec) string {
 	return host
 }
 
-func shouldRouteRussianDNSDirect(spec *ast.ConfigSpec) bool {
-	if spec == nil || spec.Routing == nil {
-		return true
-	}
-	if spec.Routing.DefaultAction == ast.ActionDirect {
-		return true
-	}
-	for _, r := range spec.Routing.Rules {
-		if !r.IsEnabled() {
-			continue
-		}
-		isDirectRule := r.OutboundTag == "direct" || (r.OutboundTag == "" && r.Action == ast.ActionDirect)
-		if !isDirectRule {
-			continue
-		}
-		for _, d := range r.Domains {
-			dl := strings.ToLower(strings.TrimSpace(d))
-			if strings.Contains(dl, "geosite:ru") || dl == "ru" || strings.HasSuffix(dl, ".ru") ||
-				dl == "su" || strings.HasSuffix(dl, ".su") ||
-				strings.HasSuffix(dl, ".рф") || strings.Contains(dl, "xn--p1ai") {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // Build constructs the Xray DNS configuration object.
 func Build(spec *ast.ConfigSpec) map[string]interface{} {
 	directDNS := "https://8.8.8.8/dns-query"
@@ -72,7 +45,7 @@ func Build(spec *ast.ConfigSpec) map[string]interface{} {
 			"domains": []string{"full:" + entryHost},
 		})
 	}
-	if shouldRouteRussianDNSDirect(spec) {
+	if spec.ShouldRouteRussianDNSDirect() {
 		dnsServers = append(dnsServers, map[string]interface{}{
 			"address": directDNS,
 			"domains": []string{"domain:ru", "domain:su", "domain:xn--p1ai"},

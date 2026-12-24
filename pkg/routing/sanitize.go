@@ -125,18 +125,17 @@ func SanitizePort(raw string) string {
 	return ""
 }
 
-// CleanDomainList splits by comma/newline/space and sanitizes all domains
-func CleanDomainList(items []string) []string {
+func cleanTokenList(items []string, sanitize func(string) string) []string {
 	var result []string
 	seen := make(map[string]bool)
 
 	for _, item := range items {
-		// Support comma or newline separated lists in single string
+		// Support comma, semicolon, whitespace, or newline separated lists in a single string.
 		parts := strings.FieldsFunc(item, func(r rune) bool {
 			return r == ',' || r == '\n' || r == '\r' || r == ';' || r == ' '
 		})
 		for _, p := range parts {
-			cleaned := SanitizeDomain(p)
+			cleaned := sanitize(p)
 			if cleaned != "" && !seen[cleaned] {
 				seen[cleaned] = true
 				result = append(result, cleaned)
@@ -144,44 +143,19 @@ func CleanDomainList(items []string) []string {
 		}
 	}
 	return result
+}
+
+// CleanDomainList splits by comma/newline/space and sanitizes all domains
+func CleanDomainList(items []string) []string {
+	return cleanTokenList(items, SanitizeDomain)
 }
 
 // CleanIPList splits and sanitizes IP addresses and CIDR blocks
 func CleanIPList(items []string) []string {
-	var result []string
-	seen := make(map[string]bool)
-
-	for _, item := range items {
-		parts := strings.FieldsFunc(item, func(r rune) bool {
-			return r == ',' || r == '\n' || r == '\r' || r == ';' || r == ' '
-		})
-		for _, p := range parts {
-			cleaned := SanitizeIP(p)
-			if cleaned != "" && !seen[cleaned] {
-				seen[cleaned] = true
-				result = append(result, cleaned)
-			}
-		}
-	}
-	return result
+	return cleanTokenList(items, SanitizeIP)
 }
 
 // CleanPortList splits and sanitizes port and port-range definitions
 func CleanPortList(items []string) []string {
-	var result []string
-	seen := make(map[string]bool)
-
-	for _, item := range items {
-		parts := strings.FieldsFunc(item, func(r rune) bool {
-			return r == ',' || r == '\n' || r == '\r' || r == ';' || r == ' '
-		})
-		for _, p := range parts {
-			cleaned := SanitizePort(p)
-			if cleaned != "" && !seen[cleaned] {
-				seen[cleaned] = true
-				result = append(result, cleaned)
-			}
-		}
-	}
-	return result
+	return cleanTokenList(items, SanitizePort)
 }

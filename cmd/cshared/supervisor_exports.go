@@ -6,9 +6,6 @@ package main
 import "C"
 import (
 	"encoding/json"
-	"net"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/blackalex1/sentinel-core/pkg/supervisor"
@@ -16,110 +13,68 @@ import (
 
 //export SentinelGetCoresStatus
 func SentinelGetCoresStatus() *C.char {
-	ctrl := supervisor.GetController()
-	status := ctrl.GetStatus()
-	jsonBytes, _ := json.Marshal(status)
-	return C.CString(string(jsonBytes))
+	return marshalJSONC(supervisor.GetController().GetStatus())
 }
 
 //export SentinelRegisterHysteriaPort
 func SentinelRegisterHysteriaPort(port C.int) *C.char {
 	p := int(port)
 	if p <= 0 || p > 65535 {
-		errResp, _ := json.Marshal(map[string]any{"success": false, "error": "invalid hysteria port"})
-		return C.CString(string(errResp))
+		return marshalErrorC("invalid hysteria port")
 	}
 	supervisor.GetController().RegisterHysteriaPort(p)
-	return C.CString(`{"success": true}`)
-}
-
-func validateHostPortAddr(raw string) bool {
-	if strings.TrimSpace(raw) == "" {
-		return true
-	}
-	if strings.ContainsAny(raw, "\x00\r\n`|;&$") {
-		return false
-	}
-	_, portStr, err := net.SplitHostPort(strings.TrimSpace(raw))
-	if err != nil {
-		return false
-	}
-	p, err := strconv.Atoi(portStr)
-	return err == nil && p > 0 && p <= 65535
+	return marshalSuccessC()
 }
 
 //export SentinelConfigureSupervisor
 func SentinelConfigureSupervisor(configJSON *C.char) *C.char {
-	raw := safeGoString(configJSON)
-	var cfg supervisor.SupervisorConfig
-	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
-		errResp, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		return C.CString(string(errResp))
+	cfg, errPtr := unmarshalReqC[supervisor.SupervisorConfig](configJSON)
+	if errPtr != nil {
+		return errPtr
 	}
 	if !validateHostPortAddr(cfg.ClashAddr) || !validateHostPortAddr(cfg.XrayAPIAddr) {
-		errResp, _ := json.Marshal(map[string]any{"success": false, "error": "invalid clashAddr or xrayApiAddr host:port"})
-		return C.CString(string(errResp))
+		return marshalErrorC("invalid clashAddr or xrayApiAddr host:port")
 	}
 	supervisor.GetController().Configure(cfg)
-	return C.CString(`{"success": true}`)
+	return marshalSuccessC()
 }
 
 //export SentinelGetCoreLogs
 func SentinelGetCoreLogs(logPath *C.char, maxLines C.int) *C.char {
-	path := safeGoString(logPath)
-	lines, err := supervisor.ReadCoreLogs(path, int(maxLines))
+	lines, err := supervisor.ReadCoreLogs(safeGoString(logPath), int(maxLines))
 	if err != nil {
-		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrOnlyC(err.Error())
 	}
-	jsonBytes, _ := json.Marshal(lines)
-	return C.CString(string(jsonBytes))
+	return marshalJSONC(lines)
 }
 
 //export SentinelStartCore
 func SentinelStartCore(core *C.char, bin *C.char, config *C.char) *C.char {
-	goCore := safeGoString(core)
-	goBin := safeGoString(bin)
-	goConfig := safeGoString(config)
-	pm := supervisor.GetProcessManager()
-	if err := pm.StartCore(goCore, goBin, goConfig); err != nil {
-		errResp, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		return C.CString(string(errResp))
+	if err := supervisor.GetProcessManager().StartCore(safeGoString(core), safeGoString(bin), safeGoString(config)); err != nil {
+		return marshalErrorC(err.Error())
 	}
-	return C.CString(`{"success": true}`)
+	return marshalSuccessC()
 }
 
 //export SentinelStopCore
 func SentinelStopCore(core *C.char) *C.char {
-	goCore := safeGoString(core)
-	pm := supervisor.GetProcessManager()
-	if err := pm.StopCore(goCore); err != nil {
-		errResp, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		return C.CString(string(errResp))
+	if err := supervisor.GetProcessManager().StopCore(safeGoString(core)); err != nil {
+		return marshalErrorC(err.Error())
 	}
-	return C.CString(`{"success": true}`)
+	return marshalSuccessC()
 }
 
 //export SentinelRestartCore
 func SentinelRestartCore(core *C.char, bin *C.char, config *C.char) *C.char {
-	goCore := safeGoString(core)
-	goBin := safeGoString(bin)
-	goConfig := safeGoString(config)
-	pm := supervisor.GetProcessManager()
-	if err := pm.RestartCore(goCore, goBin, goConfig); err != nil {
-		errResp, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		return C.CString(string(errResp))
+	if err := supervisor.GetProcessManager().RestartCore(safeGoString(core), safeGoString(bin), safeGoString(config)); err != nil {
+		return marshalErrorC(err.Error())
 	}
-	return C.CString(`{"success": true}`)
+	return marshalSuccessC()
 }
 
 //export SentinelValidateCore
 func SentinelValidateCore(core *C.char, bin *C.char, config *C.char) *C.char {
-	goCore := safeGoString(core)
-	goBin := safeGoString(bin)
-	goConfig := safeGoString(config)
-	pm := supervisor.GetProcessManager()
-	valid, out, err := pm.ValidateCoreConfig(goCore, goBin, goConfig)
+	valid, out, err := supervisor.GetProcessManager().ValidateCoreConfig(safeGoString(core), safeGoString(bin), safeGoString(config))
 	res := map[string]any{
 		"valid":  valid,
 		"output": out,
@@ -127,65 +82,47 @@ func SentinelValidateCore(core *C.char, bin *C.char, config *C.char) *C.char {
 	if err != nil {
 		res["error"] = err.Error()
 	}
-	bytes, _ := json.Marshal(res)
-	return C.CString(string(bytes))
+	return marshalJSONC(res)
 }
 
 //export SentinelGetCoreVersion
 func SentinelGetCoreVersion(core *C.char, bin *C.char) *C.char {
-	goCore := safeGoString(core)
-	goBin := safeGoString(bin)
-	pm := supervisor.GetProcessManager()
-	v := pm.DetectCoreVersion(goCore, goBin)
-	return C.CString(v)
+	return C.CString(supervisor.GetProcessManager().DetectCoreVersion(safeGoString(core), safeGoString(bin)))
 }
 
 //export SentinelPopLogLine
 func SentinelPopLogLine(core *C.char, timeoutMs C.int) *C.char {
-	goCore := safeGoString(core)
-	pm := supervisor.GetProcessManager()
-	line := pm.PopLogLine(goCore, time.Duration(timeoutMs)*time.Millisecond)
-	return C.CString(line)
+	return C.CString(supervisor.GetProcessManager().PopLogLine(safeGoString(core), time.Duration(timeoutMs)*time.Millisecond))
 }
 
 //export SentinelGetInMemoryLogs
 func SentinelGetInMemoryLogs(core *C.char, limit C.int) *C.char {
-	goCore := safeGoString(core)
-	pm := supervisor.GetProcessManager()
-	lines := pm.GetInMemoryLogs(goCore, int(limit))
-	bytes, _ := json.Marshal(lines)
-	return C.CString(string(bytes))
+	return marshalJSONC(supervisor.GetProcessManager().GetInMemoryLogs(safeGoString(core), int(limit)))
 }
 
 //export SentinelClearInMemoryLogs
 func SentinelClearInMemoryLogs(core *C.char) *C.char {
-	goCore := safeGoString(core)
-	pm := supervisor.GetProcessManager()
-	pm.ClearInMemoryLogs(goCore)
-	return C.CString(`{"success": true}`)
+	supervisor.GetProcessManager().ClearInMemoryLogs(safeGoString(core))
+	return marshalSuccessC()
 }
 
 //export SentinelPushLogLine
 func SentinelPushLogLine(core *C.char, line *C.char) *C.char {
-	goCore := safeGoString(core)
-	l := safeGoString(line)
-	supervisor.GetLogBroadcaster().PushLine(goCore, l)
-	return C.CString(`{"success": true}`)
+	supervisor.GetLogBroadcaster().PushLine(safeGoString(core), safeGoString(line))
+	return marshalSuccessC()
 }
 
 //export SentinelConfigureSingBoxFailover
 func SentinelConfigureSingBoxFailover(clashAddr *C.char, groupsJSON *C.char) *C.char {
-	addr := safeGoString(clashAddr)
 	raw := safeGoString(groupsJSON)
 	var groups []supervisor.SingBoxFailoverGroup
 	if raw != "" {
 		if err := json.Unmarshal([]byte(raw), &groups); err != nil {
-			errResp, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-			return C.CString(string(errResp))
+			return marshalErrorC(err.Error())
 		}
 	}
-	supervisor.GetController().ConfigureSingBoxFailover(addr, groups)
-	return C.CString(`{"success": true}`)
+	supervisor.GetController().ConfigureSingBoxFailover(safeGoString(clashAddr), groups)
+	return marshalSuccessC()
 }
 
 //export SentinelEnsureSingBoxFailover
@@ -196,24 +133,22 @@ func SentinelEnsureSingBoxFailover(clashAddr *C.char) *C.char {
 		ctrl.Configure(supervisor.SupervisorConfig{ClashAddr: addr})
 	}
 	ctrl.StartSingBoxFailoverWatcher()
-	return C.CString(`{"success": true}`)
+	return marshalSuccessC()
 }
 
 //export SentinelStepSingBoxFailover
 func SentinelStepSingBoxFailover() *C.char {
 	if err := supervisor.GetController().StepSingBoxFailover(); err != nil {
-		errResp, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrorC(err.Error())
 	}
-	return C.CString(`{"success": true}`)
+	return marshalSuccessC()
 }
 
 //export SentinelPrepareSingboxRules
 func SentinelPrepareSingboxRules(configPath *C.char, workDir *C.char, prefetch C.int) *C.char {
 	count := supervisor.PrepareSingboxRules(safeGoString(configPath), safeGoString(workDir), prefetch != 0)
-	respBytes, _ := json.Marshal(map[string]any{
+	return marshalJSONC(map[string]any{
 		"success":     true,
 		"initialized": count,
 	})
-	return C.CString(string(respBytes))
 }

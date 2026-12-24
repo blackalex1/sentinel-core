@@ -164,11 +164,11 @@ func BuildFull(spec *ast.ConfigSpec) ([]map[string]interface{}, []map[string]int
 		case ast.ProtoNaive:
 			serverIn, acmeProv, err = buildNaiveInbound(&sb, strict)
 		case ast.ProtoHTTP:
-			serverIn, acmeProv, err = buildHTTPInboundStrict(&sb, strict)
+			serverIn, acmeProv, err = buildHTTPOrMixedInbound("http", &sb, strict)
 		case ast.ProtoSocks, "socks5":
 			serverIn = buildSocksInbound(&sb)
 		case ast.ProtoMixed:
-			serverIn, acmeProv, err = buildMixedInbound(&sb, strict)
+			serverIn, acmeProv, err = buildHTTPOrMixedInbound("mixed", &sb, strict)
 		case ast.ProtoDirect:
 			serverIn = buildDirectInbound(&sb)
 		case ast.ProtoRedirect:

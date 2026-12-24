@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/blackalex1/sentinel-core/pkg/sysproc"
 )
 
 // TransitRunRequest describes a temporary core subprocess + HTTP 204 probe run.
@@ -104,7 +106,7 @@ func RunCoreHTTPTransitTest(req TransitRunRequest) TransitTestResult {
 	args := append([]string{}, req.RunArgs...)
 	args = append(args, cfgPath)
 	cmd := exec.Command(req.BinaryPath, args...)
-	applyHiddenWindowAttr(cmd)
+	sysproc.HideWindow(cmd)
 
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {

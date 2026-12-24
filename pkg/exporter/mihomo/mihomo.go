@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/blackalex1/sentinel-core/pkg/common"
 )
 
 func buildMihomoForProtocol(ctx shareContext) map[string]any {
@@ -199,10 +201,10 @@ func buildMihomoHysteria2(ctx shareContext) map[string]any {
 		"tfo":              false,
 	}
 	if !toBool(mapVal(hy, "ignoreClientBandwidth")) {
-		if up := toInt(firstNonEmptyVal(mapVal(hy, "upMbps"), mapVal(hy, "up_mbps")), 0); up > 0 {
+		if up := toInt(common.FirstNonEmptyAny(mapVal(hy, "upMbps"), mapVal(hy, "up_mbps")), 0); up > 0 {
 			proxy["up"] = fmt.Sprintf("%d Mbps", up)
 		}
-		if down := toInt(firstNonEmptyVal(mapVal(hy, "downMbps"), mapVal(hy, "down_mbps")), 0); down > 0 {
+		if down := toInt(common.FirstNonEmptyAny(mapVal(hy, "downMbps"), mapVal(hy, "down_mbps")), 0); down > 0 {
 			proxy["down"] = fmt.Sprintf("%d Mbps", down)
 		}
 	}

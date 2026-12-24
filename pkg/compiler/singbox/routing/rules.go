@@ -13,7 +13,7 @@ func resolveRuleOutbound(r ast.RoutingRule, spec *ast.ConfigSpec) string {
 	outbound := string(r.Action)
 	usePrimaryTarget := false
 	if r.OutboundTag != "" {
-		if r.OutboundTag == "proxy" && !hasCustomOutboundTag(spec, "proxy") &&
+		if r.OutboundTag == "proxy" && !spec.HasOutboundTag("proxy") &&
 			(len(spec.ChainNodes) >= 2 || (spec.ServerNode != nil && spec.ServerNode.Name != "")) {
 			usePrimaryTarget = true
 		} else {
@@ -40,23 +40,6 @@ func resolveRuleOutbound(r ast.RoutingRule, spec *ast.ConfigSpec) string {
 		return "block"
 	}
 	return outbound
-}
-
-func classifyProtocols(protocols []string) (networks, allApps, nonBTApps []string, hasBT bool) {
-	for _, p := range protocols {
-		pLower := strings.ToLower(p)
-		if pLower == "tcp" || pLower == "udp" {
-			networks = append(networks, pLower)
-			continue
-		}
-		allApps = append(allApps, pLower)
-		if pLower == "bittorrent" {
-			hasBT = true
-		} else {
-			nonBTApps = append(nonBTApps, pLower)
-		}
-	}
-	return networks, allApps, nonBTApps, hasBT
 }
 
 func applyPorts(base map[string]interface{}, ports []string) {
@@ -120,13 +103,7 @@ func compileRoutingRule(
 	ruleSetMap map[string]map[string]interface{},
 ) ([]map[string]interface{}, error) {
 	outbound := resolveRuleOutbound(r, spec)
-	combinedProtos := r.Protocols
-	if len(r.NetworkProtocols) > 0 {
-		combinedProtos = make([]string, 0, len(r.Protocols)+len(r.NetworkProtocols))
-		combinedProtos = append(combinedProtos, r.Protocols...)
-		combinedProtos = append(combinedProtos, r.NetworkProtocols...)
-	}
-	networks, allAppProtocols, nonBitTorrentAppProtocols, hasBitTorrent := classifyProtocols(combinedProtos)
+	networks, allAppProtocols, nonBitTorrentAppProtocols, hasBitTorrent := r.ClassifyProtocols()
 
 	createBaseRule := func(appProtos []string) map[string]interface{} {
 		base := map[string]interface{}{}

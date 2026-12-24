@@ -4,6 +4,8 @@ import (
 	"net"
 	"regexp"
 	"strings"
+
+	"github.com/blackalex1/sentinel-core/pkg/common"
 )
 
 var (
@@ -11,24 +13,6 @@ var (
 	singboxFromPattern   = regexp.MustCompile(`(?:from|client|accepted(?:\s+(?:tcp|udp):?)?)\s*(?:tcp:|udp:)?\[?([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|[0-9a-fA-F:]{3,39})\]?(?::(\d+))?`)
 	singboxUserPattern   = regexp.MustCompile(`(?:inbound/[^:]+|inbound[^:]*):\s*\[([a-zA-Z0-9_.+@-]+)\]|router:\s*match\[\d+\]\s*(?:inbound/[^\s]+\s+)?\[([a-zA-Z0-9_.+@-]+)\]|\[([a-zA-Z0-9_.+@-]+)\]\s+(?:inbound connection|accepted|router|route|match|connection closed)|accepted\s+(?:tcp|udp):?\S*\s+\[([a-zA-Z0-9_.+@-]+)\]|(?:user|email|client|username|auth)[:=\s]+([a-zA-Z0-9_.+@-]+)|\[([a-zA-Z0-9_.+@-]+@[a-zA-Z0-9_.+@-]+)\]`)
 )
-
-func isIgnoredTagOrLevel(val string) bool {
-	if val == "" {
-		return true
-	}
-	upper := strings.ToUpper(val)
-	if upper == "INFO" || upper == "DEBUG" || upper == "WARN" || upper == "WARNING" || upper == "ERROR" || upper == "TRACE" || upper == "FATAL" || upper == "PANIC" {
-		return true
-	}
-	lower := strings.ToLower(val)
-	if lower == "direct" || lower == "block" || lower == "dns" || lower == "dns-out" || lower == "mixed-in" || lower == "vless-in" || lower == "ss-in" || lower == "trojan-in" || lower == "hysteria-in" || lower == "tuic-in" {
-		return true
-	}
-	if strings.HasPrefix(lower, "inbound-") && !strings.Contains(lower, "@") {
-		return true
-	}
-	return false
-}
 
 func (st *SessionTracker) processSingBoxLine(line string, now int64, nowStr string) {
 	if !strings.Contains(line, "inbound connection") && !strings.Contains(line, "accepted") && !strings.Contains(line, "inbound/") && !strings.Contains(line, "router:") {
@@ -78,7 +62,7 @@ func (st *SessionTracker) processSingBoxLine(line string, now int64, nowStr stri
 		}
 	}
 	email = strings.Trim(email, "[]'\"")
-	if isIgnoredTagOrLevel(email) {
+	if common.IsIgnoredSingboxTagOrLevel(email) {
 		email = ""
 	}
 

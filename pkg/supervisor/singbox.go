@@ -6,9 +6,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/blackalex1/sentinel-core/pkg/common"
 )
 
 var (
@@ -143,7 +146,7 @@ func FetchSingBoxTrafficWithSecret(clashAddr, clashSecret string) (map[string]Cl
 			recordSingBoxUserTraffic(addrMap, "outbound:"+outboundTag, deltaUp, deltaDown)
 		}
 
-		srcIP := strings.TrimSpace(firstNonEmpty(conn.Metadata.SourceIP, conn.Metadata.Source_IP, conn.Metadata.ClientIP))
+		srcIP := strings.TrimSpace(common.FirstNonEmpty(conn.Metadata.SourceIP, conn.Metadata.Source_IP, conn.Metadata.ClientIP))
 		if ipSetByUser[email] == nil {
 			ipSetByUser[email] = make(map[string]bool)
 		}
@@ -181,7 +184,7 @@ func FetchSingBoxTrafficWithSecret(clashAddr, clashSecret string) (map[string]Cl
 	for email, ips := range ipSetByUser {
 		entry := result[email]
 		for ip := range ips {
-			if !containsString(entry.ActiveIPs, ip) {
+			if !slices.Contains(entry.ActiveIPs, ip) {
 				entry.ActiveIPs = append(entry.ActiveIPs, ip)
 			}
 		}
@@ -192,7 +195,7 @@ func FetchSingBoxTrafficWithSecret(clashAddr, clashSecret string) (map[string]Cl
 }
 
 func extractSingBoxConnUser(conn clashConnSnapshot) string {
-	return firstNonEmpty(
+	return common.FirstNonEmpty(
 		conn.Metadata.User,
 		conn.Metadata.InboundUser,
 		conn.Metadata.ClientUser,
@@ -251,7 +254,7 @@ func collectClosedSingBoxUsers(activeConnIDs map[string]bool) []string {
 	var closedUsers []string
 	for cID, prevEmail := range sbConnUser {
 		if !activeConnIDs[cID] {
-			if prevEmail != "" && !containsString(closedUsers, prevEmail) {
+			if prevEmail != "" && !slices.Contains(closedUsers, prevEmail) {
 				closedUsers = append(closedUsers, prevEmail)
 			}
 			delete(sbConnUser, cID)

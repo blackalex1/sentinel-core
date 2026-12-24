@@ -4,22 +4,13 @@ package main
 #include <stdlib.h>
 */
 import "C"
-import (
-	"encoding/json"
-
-	"github.com/blackalex1/sentinel-core/pkg/artifacts"
-)
-
-func marshalJSONC(v any) *C.char {
-	b, _ := json.Marshal(v)
-	return C.CString(string(b))
-}
+import "github.com/blackalex1/sentinel-core/pkg/artifacts"
 
 //export SentinelListReleases
 func SentinelListReleases(reqJSON *C.char) *C.char {
-	var req artifacts.ListReleasesRequest
-	if err := json.Unmarshal([]byte(safeGoString(reqJSON)), &req); err != nil {
-		return marshalErrorC(err.Error())
+	req, errPtr := unmarshalReqC[artifacts.ListReleasesRequest](reqJSON)
+	if errPtr != nil {
+		return errPtr
 	}
 	releases, err := artifacts.ListReleases(req)
 	if err != nil {
@@ -30,18 +21,18 @@ func SentinelListReleases(reqJSON *C.char) *C.char {
 
 //export SentinelCheckReleaseUpdate
 func SentinelCheckReleaseUpdate(reqJSON *C.char) *C.char {
-	var req artifacts.ReleaseCheckRequest
-	if err := json.Unmarshal([]byte(safeGoString(reqJSON)), &req); err != nil {
-		return marshalErrorC(err.Error())
+	req, errPtr := unmarshalReqC[artifacts.ReleaseCheckRequest](reqJSON)
+	if errPtr != nil {
+		return errPtr
 	}
 	return marshalJSONC(artifacts.CheckReleaseUpdate(req))
 }
 
 //export SentinelDownloadCoreArtifact
 func SentinelDownloadCoreArtifact(reqJSON *C.char) *C.char {
-	var req artifacts.DownloadArtifactRequest
-	if err := json.Unmarshal([]byte(safeGoString(reqJSON)), &req); err != nil {
-		return marshalErrorC(err.Error())
+	req, errPtr := unmarshalReqC[artifacts.DownloadArtifactRequest](reqJSON)
+	if errPtr != nil {
+		return errPtr
 	}
 	return marshalJSONC(artifacts.DownloadCoreArtifact(req))
 }
@@ -54,27 +45,27 @@ func SentinelGetDownloadProgress(taskKey *C.char) *C.char {
 //export SentinelInvalidateReleaseCache
 func SentinelInvalidateReleaseCache() *C.char {
 	artifacts.InvalidateReleaseCache()
-	return C.CString(`{"success": true}`)
+	return marshalSuccessC()
 }
 
 //export SentinelDownloadGeoFiles
 func SentinelDownloadGeoFiles(reqJSON *C.char) *C.char {
-	var req artifacts.GeoDownloadRequest
-	if err := json.Unmarshal([]byte(safeGoString(reqJSON)), &req); err != nil {
-		return marshalErrorC(err.Error())
+	req, errPtr := unmarshalReqC[artifacts.GeoDownloadRequest](reqJSON)
+	if errPtr != nil {
+		return errPtr
 	}
 	return marshalJSONC(artifacts.DownloadGeoFiles(req))
 }
 
 //export SentinelGetGeoFilesStatus
 func SentinelGetGeoFilesStatus(reqJSON *C.char) *C.char {
-	var req struct {
+	req, errPtr := unmarshalReqC[struct {
 		BinDir     string `json:"binDir"`
 		GeoIPURL   string `json:"geoipUrl"`
 		GeositeURL string `json:"geositeUrl"`
-	}
-	if err := json.Unmarshal([]byte(safeGoString(reqJSON)), &req); err != nil {
-		return marshalErrorC(err.Error())
+	}](reqJSON)
+	if errPtr != nil {
+		return errPtr
 	}
 	return marshalJSONC(artifacts.GetGeoFilesStatus(req.BinDir, req.GeoIPURL, req.GeositeURL))
 }

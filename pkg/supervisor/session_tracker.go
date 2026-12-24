@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/blackalex1/sentinel-core/pkg/common"
 	"github.com/blackalex1/sentinel-core/pkg/i18n"
 )
 
@@ -112,22 +113,7 @@ func extractAnyNonLoopbackIP(line string) string {
 }
 
 func parseCleanIP(raw string) string {
-	raw = strings.TrimSpace(raw)
-	raw = strings.Trim(raw, "'\"()")
-	if strings.HasPrefix(raw, "tcp:") || strings.HasPrefix(raw, "udp:") {
-		raw = strings.TrimPrefix(strings.TrimPrefix(raw, "tcp:"), "udp:")
-	}
-	if host, _, err := net.SplitHostPort(raw); err == nil {
-		return strings.Trim(host, "[]")
-	}
-	raw = strings.Trim(raw, "[]")
-	if ip := net.ParseIP(raw); ip != nil {
-		return raw
-	}
-	if host, _, err := net.SplitHostPort(raw); err == nil {
-		return strings.Trim(host, "[]")
-	}
-	return raw
+	return common.CleanIP(raw, true)
 }
 
 func stripANSI(str string) string {

@@ -3,8 +3,9 @@ package summary
 import (
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
+
+	"github.com/blackalex1/sentinel-core/pkg/common"
 )
 
 func boolPtr(v bool) *bool { return &v }
@@ -12,40 +13,15 @@ func boolPtr(v bool) *bool { return &v }
 func strPtr(v string) *string { return &v }
 
 func asMap(v any) map[string]any {
-	m, _ := v.(map[string]any)
-	return m
+	return common.AsMapPreserveNumbers(v)
 }
 
 func asSlice(v any) []any {
-	s, _ := v.([]any)
-	return s
+	return common.AsSlice(v)
 }
 
 func toStr(v any) string {
-	switch val := v.(type) {
-	case nil:
-		return ""
-	case string:
-		return val
-	case bool:
-		if val {
-			return "true"
-		}
-		return "false"
-	case json.Number:
-		return val.String()
-	case int:
-		return strconv.Itoa(val)
-	case int64:
-		return strconv.FormatInt(val, 10)
-	case float64:
-		if val == float64(int64(val)) {
-			return strconv.FormatInt(int64(val), 10)
-		}
-		return strconv.FormatFloat(val, 'f', -1, 64)
-	default:
-		return fmt.Sprintf("%v", val)
-	}
+	return common.ToStr(v)
 }
 
 func isTruthy(v any) bool {

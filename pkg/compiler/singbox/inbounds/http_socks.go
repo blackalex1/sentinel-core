@@ -5,9 +5,9 @@ import (
 	"github.com/blackalex1/sentinel-core/pkg/compiler/singbox/common"
 )
 
-func buildHTTPInboundStrict(sb *ast.ServerInboundSpec, strict bool) (map[string]interface{}, map[string]interface{}, error) {
+func buildHTTPOrMixedInbound(inboundType string, sb *ast.ServerInboundSpec, strict bool) (map[string]interface{}, map[string]interface{}, error) {
 	inbound := map[string]interface{}{
-		"type":        "http",
+		"type":        inboundType,
 		"tag":         sb.Tag,
 		"listen":      inboundListenAddr(sb),
 		"listen_port": sb.Port,

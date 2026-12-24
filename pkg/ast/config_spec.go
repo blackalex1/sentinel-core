@@ -30,3 +30,19 @@ type ConfigSpec struct {
 	WorkDir         string             `json:"workDir,omitempty"`         // Absolute runtime directory for cache.db and rules/*.srs
 	RawJSONConfig   string             `json:"rawJsonConfig,omitempty"`   // Full original JSON config from subscription provider
 }
+
+// HasOutboundTag reports whether c defines a custom routing outbound matching tag.
+func (c *ConfigSpec) HasOutboundTag(tag string) bool {
+	if c == nil {
+		return false
+	}
+	return c.Routing.HasOutboundTag(tag)
+}
+
+// ShouldRouteRussianDNSDirect reports whether Russian domains require direct local DNS routing in c.
+func (c *ConfigSpec) ShouldRouteRussianDNSDirect() bool {
+	if c == nil {
+		return true
+	}
+	return c.Routing.ShouldRouteRussianDNSDirect()
+}

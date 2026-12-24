@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"flag"
-	"fmt"
 	"os"
 	"time"
 
@@ -18,9 +17,7 @@ func handleGeoIPLookup() {
 	timeoutMs := fs.Int("timeout-ms", 3000, "Lookup timeout in ms")
 	_ = fs.Parse(os.Args[2:])
 
-	res := diagnostics.LookupGeoIP(*ip, time.Duration(*timeoutMs)*time.Millisecond)
-	out, _ := json.Marshal(res)
-	fmt.Println(string(out))
+	printJSON(diagnostics.LookupGeoIP(*ip, time.Duration(*timeoutMs)*time.Millisecond))
 }
 
 func handlePingICMP() {
@@ -29,9 +26,7 @@ func handlePingICMP() {
 	timeoutMs := fs.Int("timeout-ms", 3000, "Timeout in ms")
 	_ = fs.Parse(os.Args[2:])
 
-	res := diagnostics.PingICMP(*host, time.Duration(*timeoutMs)*time.Millisecond)
-	out, _ := json.Marshal(res)
-	fmt.Println(string(out))
+	printJSON(diagnostics.PingICMP(*host, time.Duration(*timeoutMs)*time.Millisecond))
 }
 
 func handleInspectGeo() {
@@ -41,23 +36,17 @@ func handleInspectGeo() {
 	_ = fs.Parse(os.Args[2:])
 
 	rep, err := geo.InspectGeoFiles(*geosite, *geoip)
-	out, _ := json.Marshal(rep)
-	fmt.Println(string(out))
+	printJSON(rep)
 	if err != nil {
 		exitFunc(1)
 	}
 }
 
 func handleTransitTest() {
-	raw := readStdinJSONOrArg("")
 	var req adapter.TransitTestRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
-		out, _ := json.Marshal(diagnostics.TransitTestResult{Success: false, FailureKind: "config_error", Error: err.Error()})
-		fmt.Println(string(out))
-		exitFunc(1)
+	if err := json.Unmarshal(readFlagOrStdin(""), &req); err != nil {
+		printJSONFail(diagnostics.TransitTestResult{Success: false, FailureKind: "config_error", Error: err.Error()})
 		return
 	}
-	res := adapter.TestOutboundTransit(req)
-	out, _ := json.Marshal(res)
-	fmt.Println(string(out))
+	printJSON(adapter.TestOutboundTransit(req))
 }

@@ -13,47 +13,35 @@ import (
 
 //export SentinelGetUnifiedTraffic
 func SentinelGetUnifiedTraffic() *C.char {
-	ctrl := supervisor.GetController()
-	traffic, err := ctrl.GetUnifiedTraffic()
+	traffic, err := supervisor.GetController().GetUnifiedTraffic()
 	if err != nil {
-		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrOnlyC(err.Error())
 	}
-	jsonBytes, _ := json.Marshal(traffic)
-	return C.CString(string(jsonBytes))
+	return marshalJSONC(traffic)
 }
 
 //export SentinelGetRealtimeTraffic
 func SentinelGetRealtimeTraffic(clashAddr *C.char) *C.char {
-	addr := safeGoString(clashAddr)
-	ctrl := supervisor.GetController()
-	stats := ctrl.GetRealtimeTraffic(addr)
-	jsonBytes, _ := json.Marshal(stats)
-	return C.CString(string(jsonBytes))
+	return marshalJSONC(supervisor.GetController().GetRealtimeTraffic(safeGoString(clashAddr)))
 }
 
 //export SentinelResetRealtimeTraffic
 func SentinelResetRealtimeTraffic() *C.char {
 	supervisor.ResetRealtimeTraffic()
-	return C.CString(`{"success": true}`)
+	return marshalSuccessC()
 }
 
 //export SentinelKickClient
 func SentinelKickClient(clientEmail *C.char) *C.char {
-	email := safeGoString(clientEmail)
-	ctrl := supervisor.GetController()
-	err := ctrl.KickClient(email)
-	if err != nil {
-		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
-		return C.CString(string(errResp))
+	if err := supervisor.GetController().KickClient(safeGoString(clientEmail)); err != nil {
+		return marshalErrOnlyC(err.Error())
 	}
-	return C.CString(`{"success": true}`)
+	return marshalSuccessC()
 }
 
 //export SentinelGetUnifiedTrafficDeltas
 func SentinelGetUnifiedTrafficDeltas() *C.char {
-	ctrl := supervisor.GetController()
-	res, err := ctrl.GetUnifiedTrafficDeltas()
+	res, err := supervisor.GetController().GetUnifiedTrafficDeltas()
 	if err != nil && res == nil {
 		return marshalErrorC(err.Error())
 	}
@@ -63,14 +51,13 @@ func SentinelGetUnifiedTrafficDeltas() *C.char {
 //export SentinelResetTrafficBaseline
 func SentinelResetTrafficBaseline() *C.char {
 	supervisor.GetController().ResetTrafficBaseline()
-	return C.CString(`{"success": true}`)
+	return marshalSuccessC()
 }
 
 //export SentinelSyncClientTrafficBaseline
 func SentinelSyncClientTrafficBaseline(clientKey *C.char) *C.char {
-	key := safeGoString(clientKey)
-	supervisor.GetController().SyncClientTrafficBaseline(key)
-	return C.CString(`{"success": true}`)
+	supervisor.GetController().SyncClientTrafficBaseline(safeGoString(clientKey))
+	return marshalSuccessC()
 }
 
 //export SentinelComputeTrafficDeltas

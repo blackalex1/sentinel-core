@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"flag"
-	"fmt"
 	"os"
 
 	"github.com/blackalex1/sentinel-core/pkg/summary"
@@ -19,7 +18,7 @@ func handleSummarize() {
 		Config  json.RawMessage  `json:"config"`
 		Clients []map[string]any `json:"clients"`
 	}
-	raw := readStdinJSONOrArg("")
+	raw := readFlagOrStdin("")
 	if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &req)
 	}
@@ -33,18 +32,13 @@ func handleSummarize() {
 	}
 	cfg, err := summary.DecodeJSONMap(cfgBytes)
 	if err != nil {
-		out, _ := json.Marshal(map[string]any{"error": err.Error()})
-		fmt.Println(string(out))
-		exitFunc(1)
+		printErrOnlyJSON(err.Error())
 		return
 	}
 	res, err := summary.SummarizeCoreConfig(targetCore, cfg, req.Clients)
 	if err != nil {
-		out, _ := json.Marshal(map[string]any{"error": err.Error()})
-		fmt.Println(string(out))
-		exitFunc(1)
+		printErrOnlyJSON(err.Error())
 		return
 	}
-	out, _ := json.Marshal(res)
-	fmt.Println(string(out))
+	printJSON(res)
 }

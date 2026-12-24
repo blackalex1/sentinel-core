@@ -17,15 +17,73 @@ import (
 // LogLineCallback is a function invoked for every ingested log line.
 type LogLineCallback func(line string)
 
+// streamLoop manages the background start/stop/reconnect lifecycle for stream readers.
+type streamLoop struct {
+	mu       sync.Mutex
+	running  bool
+	cancelFn context.CancelFunc
+}
+
+func (l *streamLoop) start(ctx context.Context, retryDelay time.Duration, step func(context.Context)) error {
+	l.mu.Lock()
+	if l.running {
+		l.mu.Unlock()
+		return nil
+	}
+	l.running = true
+	subCtx, cancel := context.WithCancel(ctx)
+	l.cancelFn = cancel
+	l.mu.Unlock()
+
+	go func() {
+		defer func() {
+			l.mu.Lock()
+			l.running = false
+			l.mu.Unlock()
+		}()
+
+		for {
+			select {
+			case <-subCtx.Done():
+				return
+			default:
+			}
+
+			step(subCtx)
+
+			select {
+			case <-subCtx.Done():
+				return
+			case <-time.After(retryDelay):
+			}
+		}
+	}()
+
+	return nil
+}
+
+func (l *streamLoop) stop() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.cancelFn != nil {
+		l.cancelFn()
+	}
+	l.running = false
+}
+
+func (l *streamLoop) isRunning() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.running
+}
+
 // LogTailer tails local log files or journalctl command streams in real time.
 type LogTailer struct {
-	mu        sync.Mutex
+	loop      streamLoop
 	source    string   // File path or command name
 	cmdArgs   []string // Arguments if source is a command
 	isCommand bool
 	callback  LogLineCallback
-	running   bool
-	cancelFn  context.CancelFunc
 }
 
 // NewFileTailer creates a LogTailer that tails a local log file.
@@ -49,63 +107,23 @@ func NewCommandTailer(cmd string, args []string, callback LogLineCallback) *LogT
 
 // Start begins asynchronous streaming in a background goroutine.
 func (t *LogTailer) Start(ctx context.Context) error {
-	t.mu.Lock()
-	if t.running {
-		t.mu.Unlock()
-		return nil
-	}
-	t.running = true
-	subCtx, cancel := context.WithCancel(ctx)
-	t.cancelFn = cancel
-	t.mu.Unlock()
-
-	go func() {
-		defer func() {
-			t.mu.Lock()
-			t.running = false
-			t.mu.Unlock()
-		}()
-
-		for {
-			select {
-			case <-subCtx.Done():
-				return
-			default:
-			}
-
-			if t.isCommand {
-				t.runCommand(subCtx)
-			} else {
-				t.runFile(subCtx)
-			}
-
-			// If exited and still supposed to be running, backoff and retry
-			select {
-			case <-subCtx.Done():
-				return
-			case <-time.After(2 * time.Second):
-			}
+	return t.loop.start(ctx, 2*time.Second, func(subCtx context.Context) {
+		if t.isCommand {
+			t.runCommand(subCtx)
+		} else {
+			t.runFile(subCtx)
 		}
-	}()
-
-	return nil
+	})
 }
 
 // Stop terminates the tailer goroutine.
 func (t *LogTailer) Stop() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.cancelFn != nil {
-		t.cancelFn()
-	}
-	t.running = false
+	t.loop.stop()
 }
 
 // IsRunning returns true if the tailer is active.
 func (t *LogTailer) IsRunning() bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.running
+	return t.loop.isRunning()
 }
 
 func (t *LogTailer) runCommand(ctx context.Context) {

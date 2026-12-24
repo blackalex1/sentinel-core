@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/blackalex1/sentinel-core/pkg/common"
 )
 
 func downloadSentinelCorePair(req DownloadArtifactRequest, taskKey string) DownloadArtifactResult {
@@ -90,7 +92,7 @@ func downloadSentinelCorePair(req DownloadArtifactRequest, taskKey string) Downl
 	if err := os.Chmod(libTmp, 0o700); err != nil {
 		return fail(err.Error())
 	}
-	if err := replaceFileAtomic(libTmp, targetLib); err != nil {
+	if err := common.ReplaceFileAtomic(libTmp, targetLib); err != nil {
 		return fail(err.Error())
 	}
 	_ = os.Chmod(targetLib, 0o700)

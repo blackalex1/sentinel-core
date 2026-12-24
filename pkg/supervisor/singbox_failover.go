@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -516,7 +517,7 @@ func (fc *SingBoxFailoverController) closeFailedGroupConnections(baseURL, groupT
 		return
 	}
 	for _, conn := range payload.Connections {
-		if containsString(conn.Chains, groupTag) && containsString(conn.Chains, deadNode) {
+		if slices.Contains(conn.Chains, groupTag) && slices.Contains(conn.Chains, deadNode) {
 			delResp, err := clashHTTPRequest(fc.httpClient, http.MethodDelete, baseURL+"/connections/"+url.PathEscape(conn.ID), fc.getClashSecret(), nil, nil)
 			if err == nil {
 				_ = delResp.Body.Close()
@@ -579,8 +580,8 @@ func resolveCandidateOrder(group SingBoxFailoverGroup, clashAll []string) []stri
 			if ob == "" {
 				continue
 			}
-			if len(clashAll) == 0 || containsString(clashAll, ob) {
-				if !containsString(ordered, ob) {
+			if len(clashAll) == 0 || slices.Contains(clashAll, ob) {
+				if !slices.Contains(ordered, ob) {
 					ordered = append(ordered, ob)
 				}
 			}
@@ -588,7 +589,7 @@ func resolveCandidateOrder(group SingBoxFailoverGroup, clashAll []string) []stri
 	}
 	if len(ordered) == 0 {
 		for _, ob := range clashAll {
-			if ob != "" && !containsString(ordered, ob) {
+			if ob != "" && !slices.Contains(ordered, ob) {
 				ordered = append(ordered, ob)
 			}
 		}

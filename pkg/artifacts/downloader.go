@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/blackalex1/sentinel-core/pkg/common"
 	"github.com/blackalex1/sentinel-core/pkg/sysproc"
 )
 
@@ -68,21 +69,21 @@ func installOrStageFile(srcTmp, destPath string, keepSrc bool) (bool, error) {
 	workSrc := srcTmp
 	if keepSrc {
 		dupTmp := destPath + ".copy.tmp"
-		if err := copyFile(srcTmp, dupTmp); err != nil {
+		if err := common.CopyFileAtomic(srcTmp, dupTmp, ".copytmp"); err != nil {
 			return false, err
 		}
 		defer func() { _ = os.Remove(dupTmp) }()
 		workSrc = dupTmp
 	}
 
-	if err := replaceFileAtomic(workSrc, destPath); err == nil {
+	if err := common.ReplaceFileAtomic(workSrc, destPath); err == nil {
 		return false, nil
 	} else if runtime.GOOS != "windows" {
 		return false, err
 	} else {
 		pendingPath := destPath + ".pending_update"
 		_ = os.Remove(pendingPath)
-		if copyErr := copyFile(workSrc, pendingPath); copyErr != nil {
+		if copyErr := common.CopyFileAtomic(workSrc, pendingPath, ".copytmp"); copyErr != nil {
 			return false, fmt.Errorf("replace failed (%v); pending stage failed (%v)", err, copyErr)
 		}
 		return true, nil
@@ -295,7 +296,7 @@ func downloadToFileWithProgress(client *http.Client, candidateURLs []string, des
 			_ = os.Remove(partPath)
 			continue
 		}
-		if err := os.Rename(partPath, destPath); err != nil {
+		if err := common.ReplaceFileAtomic(partPath, destPath); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -321,67 +322,6 @@ func runBinarySelfTest(binPath string) error {
 		return fmt.Errorf("self-test failed: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 	return nil
-}
-
-func replaceFileAtomic(src, dst string) error {
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	if err := os.Rename(src, dst); err == nil {
-		return nil
-	}
-	_ = os.Remove(dst)
-	if err := os.Rename(src, dst); err == nil {
-		return nil
-	}
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
-	tmp := dst + ".staging"
-	out, err := os.Create(tmp)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := out.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	_ = os.Remove(src)
-	return nil
-}
-
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
-	tmp := dst + ".copytmp"
-	out, err := os.Create(tmp)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := out.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return os.Rename(tmp, dst)
 }
 
 // DownloadCoreArtifact downloads, verifies, extracts, self-tests, and atomically installs a core or sentinel-core.
@@ -726,7 +666,7 @@ func downloadMobileApk(req DownloadArtifactRequest, taskKey string) DownloadArti
 		return fail(err.Error())
 	}
 
-	if err := replaceFileAtomic(tmpApk, targetApk); err != nil {
+	if err := common.ReplaceFileAtomic(tmpApk, targetApk); err != nil {
 		return fail(err.Error())
 	}
 	_ = os.Chmod(targetApk, 0o644)

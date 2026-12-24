@@ -5,6 +5,8 @@ import (
 	"net"
 	"regexp"
 	"strings"
+
+	"github.com/blackalex1/sentinel-core/pkg/common"
 )
 
 var (
@@ -26,8 +28,8 @@ func (st *SessionTracker) processHysteriaLine(line string, now int64, nowStr str
 			Client   string `json:"client"`
 		}
 		if err := json.Unmarshal([]byte(line[idx:]), &obj); err == nil {
-			email := firstNonEmpty(obj.ID, obj.Auth, obj.User)
-			addr := firstNonEmpty(obj.Addr, obj.ClientIP, obj.Client)
+			email := common.FirstNonEmpty(obj.ID, obj.Auth, obj.User)
+			addr := common.FirstNonEmpty(obj.Addr, obj.ClientIP, obj.Client)
 
 			if email != "" && addr != "" {
 				srcIP := parseCleanIP(addr)

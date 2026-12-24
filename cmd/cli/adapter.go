@@ -2,110 +2,69 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
-	"io"
-	"os"
 
 	"github.com/blackalex1/sentinel-core/pkg/adapter"
 )
 
-func readStdinJSONOrArg(arg string) []byte {
-	if arg != "" {
-		return []byte(arg)
-	}
-	b, _ := io.ReadAll(os.Stdin)
-	return b
-}
-
 func handlePanelCompile() {
 	var snap adapter.PanelSnapshot
-	raw := readStdinJSONOrArg("")
-	if err := json.Unmarshal(raw, &snap); err != nil {
-		out, _ := json.Marshal(map[string]any{"error": err.Error()})
-		fmt.Println(string(out))
-		exitFunc(1)
+	if err := json.Unmarshal(readFlagOrStdin(""), &snap); err != nil {
+		printErrOnlyJSON(err.Error())
 		return
 	}
 	cfg, err := adapter.CompilePanelServerConfig(snap)
 	if err != nil {
-		out, _ := json.Marshal(map[string]any{"error": err.Error()})
-		fmt.Println(string(out))
-		exitFunc(1)
+		printErrOnlyJSON(err.Error())
 		return
 	}
-	out, _ := json.Marshal(map[string]any{"config": cfg})
-	fmt.Println(string(out))
+	printJSON(map[string]any{"config": cfg})
 }
 
 func handlePanelValidateInbound() {
 	var req adapter.ValidateInboundRequest
-	raw := readStdinJSONOrArg("")
-	if err := json.Unmarshal(raw, &req); err != nil {
-		out, _ := json.Marshal(adapter.ValidationResult{Valid: false, Error: err.Error()})
-		fmt.Println(string(out))
-		exitFunc(1)
+	if err := json.Unmarshal(readFlagOrStdin(""), &req); err != nil {
+		printJSONFail(adapter.ValidationResult{Valid: false, Error: err.Error()})
 		return
 	}
-	res := adapter.ValidateInbound(req)
-	out, _ := json.Marshal(res)
-	fmt.Println(string(out))
+	printJSON(adapter.ValidateInbound(req))
 }
 
 func handlePanelValidateOutbound() {
 	var req adapter.ValidateOutboundRequest
-	raw := readStdinJSONOrArg("")
-	if err := json.Unmarshal(raw, &req); err != nil {
-		out, _ := json.Marshal(adapter.ValidationResult{Valid: false, Error: err.Error()})
-		fmt.Println(string(out))
-		exitFunc(1)
+	if err := json.Unmarshal(readFlagOrStdin(""), &req); err != nil {
+		printJSONFail(adapter.ValidationResult{Valid: false, Error: err.Error()})
 		return
 	}
-	res := adapter.ValidateOutbound(req)
-	out, _ := json.Marshal(res)
-	fmt.Println(string(out))
+	printJSON(adapter.ValidateOutbound(req))
 }
 
 func handlePanelPickPort() {
 	var req adapter.PickFreePortRequest
-	raw := readStdinJSONOrArg("")
-	if len(raw) > 0 {
+	if raw := readFlagOrStdin(""); len(raw) > 0 {
 		_ = json.Unmarshal(raw, &req)
 	}
 	port, err := adapter.PickFreePort(req)
 	if err != nil {
-		out, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		fmt.Println(string(out))
-		exitFunc(1)
+		printErrorJSON(err.Error())
 		return
 	}
-	out, _ := json.Marshal(map[string]any{"success": true, "port": port})
-	fmt.Println(string(out))
+	printJSON(map[string]any{"success": true, "port": port})
 }
 
 func handlePanelReconcile() {
 	var snap adapter.PanelSnapshot
-	raw := readStdinJSONOrArg("")
-	if err := json.Unmarshal(raw, &snap); err != nil {
-		out, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		fmt.Println(string(out))
-		exitFunc(1)
+	if err := json.Unmarshal(readFlagOrStdin(""), &snap); err != nil {
+		printErrorJSON(err.Error())
 		return
 	}
-	plan := adapter.PlanPanelReconcile(snap)
-	out, _ := json.Marshal(plan)
-	fmt.Println(string(out))
+	printJSON(adapter.PlanPanelReconcile(snap))
 }
 
 func handlePanelValidateRouting() {
 	var req adapter.RoutingRuleValidationRequest
-	raw := readStdinJSONOrArg("")
-	if err := json.Unmarshal(raw, &req); err != nil {
-		out, _ := json.Marshal(adapter.RoutingRuleValidationResult{Valid: false, Error: err.Error()})
-		fmt.Println(string(out))
-		exitFunc(1)
+	if err := json.Unmarshal(readFlagOrStdin(""), &req); err != nil {
+		printJSONFail(adapter.RoutingRuleValidationResult{Valid: false, Error: err.Error()})
 		return
 	}
-	res := adapter.ValidateRoutingRule(req)
-	out, _ := json.Marshal(res)
-	fmt.Println(string(out))
+	printJSON(adapter.ValidateRoutingRule(req))
 }

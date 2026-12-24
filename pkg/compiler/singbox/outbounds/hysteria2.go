@@ -2,11 +2,51 @@ package outbounds
 
 import (
 	"net"
+	"strconv"
 	"strings"
 
 	"github.com/blackalex1/sentinel-core/pkg/ast"
+	shared "github.com/blackalex1/sentinel-core/pkg/common"
 	"github.com/blackalex1/sentinel-core/pkg/compiler/singbox/common"
 )
+
+func applyHysteriaPorts(out map[string]interface{}, portHopping string, fallbackPort int, hopInterval string, extra map[string]interface{}) {
+	trimmedHop := strings.TrimSpace(portHopping)
+	if trimmedHop != "" {
+		if strings.ContainsAny(trimmedHop, "-,:") {
+			parts := strings.Split(trimmedHop, ",")
+			var ports []string
+			for _, p := range parts {
+				if trimmed := strings.TrimSpace(p); trimmed != "" {
+					// Normalize 40000-50000 into 40000:50000
+					ports = append(ports, strings.ReplaceAll(trimmed, "-", ":"))
+				}
+			}
+			if len(ports) > 0 {
+				out["server_ports"] = ports
+				resolvedInterval := strings.TrimSpace(hopInterval)
+				if resolvedInterval == "" && extra != nil {
+					resolvedInterval = common.FirstMapStr(extra, "hop_interval", "hopInterval", "hop-interval")
+				}
+				if normInterval := common.ParseDurationField(resolvedInterval); normInterval != "" {
+					resolvedInterval = normInterval
+				}
+				if resolvedInterval == "" {
+					resolvedInterval = "300s"
+				}
+				out["hop_interval"] = resolvedInterval
+				return
+			}
+		} else if pInt := common.ParseIntValue(trimmedHop); pInt > 0 {
+			out["server_port"] = pInt
+			return
+		}
+	}
+	if fallbackPort <= 0 {
+		fallbackPort = 443
+	}
+	out["server_port"] = fallbackPort
+}
 
 // buildHysteria2Outbound compiles an ast.ServerProfile into a Sing-box Hysteria 2 outbound object.
 func buildHysteria2Outbound(tag string, node *ast.ServerProfile) (map[string]interface{}, error) {
@@ -18,61 +58,30 @@ func buildHysteria2Outbound(tag string, node *ast.ServerProfile) (map[string]int
 	}
 
 	out := map[string]interface{}{
-		"type":     "hysteria2",
-		"tag":      tag,
-		"server":   node.Address,
-		"password": authPass,
+		"type":   "hysteria2",
+		"tag":    tag,
+		"server": node.Address,
+	}
+	if authPass != "" {
+		out["password"] = authPass
 	}
 
-	if node.PortHopping != "" {
-		if strings.Contains(node.PortHopping, "-") || strings.Contains(node.PortHopping, ",") || strings.Contains(node.PortHopping, ":") {
-			parts := strings.Split(node.PortHopping, ",")
-			var ports []string
-			for _, p := range parts {
-				trimmed := strings.TrimSpace(p)
-				if trimmed != "" {
-					// Normalize 40000-50000 into 40000:50000
-					normalized := strings.ReplaceAll(trimmed, "-", ":")
-					ports = append(ports, normalized)
-				}
-			}
-			if len(ports) > 0 {
-				out["server_ports"] = ports
-				hopInterval := strings.TrimSpace(node.HopInterval)
-				if hopInterval == "" && node.Extra != nil {
-					if val, ok := node.Extra["hop_interval"].(string); ok && val != "" {
-						hopInterval = val
-					} else if val, ok := node.Extra["hopInterval"].(string); ok && val != "" {
-						hopInterval = val
-					}
-				}
-				if hopInterval == "" {
-					hopInterval = "300s"
-				}
-				out["hop_interval"] = hopInterval
-			}
-		} else {
-			var pInt int
-			for _, c := range strings.TrimSpace(node.PortHopping) {
-				if c >= '0' && c <= '9' {
-					pInt = pInt*10 + int(c-'0')
-				}
-			}
-			if pInt > 0 {
-				out["server_port"] = pInt
-			} else {
-				out["server_port"] = node.Port
-			}
-		}
-	} else {
-		out["server_port"] = node.Port
+	applyHysteriaPorts(out, node.PortHopping, node.Port, node.HopInterval, node.Extra)
+
+	bwUp := strings.TrimSpace(node.BandwidthUp)
+	if bwUp == "" {
+		bwUp = strings.TrimSpace(node.QuicBrutalUp)
+	}
+	if up := common.ParseBandwidth(bwUp); up > 0 {
+		out["up_mbps"] = up
 	}
 
-	if node.BandwidthUp != "" {
-		out["up_mbps"] = common.ParseBandwidth(node.BandwidthUp)
+	bwDown := strings.TrimSpace(node.BandwidthDown)
+	if bwDown == "" {
+		bwDown = strings.TrimSpace(node.QuicBrutalDown)
 	}
-	if node.BandwidthDown != "" {
-		out["down_mbps"] = common.ParseBandwidth(node.BandwidthDown)
+	if down := common.ParseBandwidth(bwDown); down > 0 {
+		out["down_mbps"] = down
 	}
 
 	if node.ObfsPassword != "" && !strings.EqualFold(node.ObfsType, "none") {
@@ -137,80 +146,299 @@ func buildHysteria2Outbound(tag string, node *ast.ServerProfile) (map[string]int
 		}
 	}
 
-	// TLS Settings (QUIC/UDP protocols like Hysteria 2 do NOT support uTLS in sing-box)
-	tlsMap := buildTLS(node)
-	if tlsMap != nil {
-		delete(tlsMap, "utls")
-		out["tls"] = tlsMap
-	} else {
-		// Hysteria 2 always requires TLS enabled in sing-box
-		tlsMap = map[string]interface{}{
-			"enabled": true,
-		}
-		if node.SNI != "" {
-			tlsMap["server_name"] = node.SNI
-		}
-		if node.Insecure {
-			tlsMap["insecure"] = true
-		}
-		out["tls"] = tlsMap
+	// Hysteria 2 always uses TLS (never REALITY or uTLS in sing-box)
+	tlsNode := *node
+	tlsNode.Security = ast.SecurityTLS
+	tlsNode.PublicKey = ""
+	tlsNode.ShortID = ""
+	tlsNode.SpiderX = ""
+	tlsNode.Mldsa65Verify = ""
+	tlsMap := buildTLS(&tlsNode)
+	if tlsMap == nil {
+		tlsMap = map[string]interface{}{"enabled": true}
 	}
+	delete(tlsMap, "utls")
+	delete(tlsMap, "reality")
+	if _, hasSN := tlsMap["server_name"]; !hasSN && !node.DisableSNI && node.Address != "" && net.ParseIP(node.Address) == nil {
+		tlsMap["server_name"] = node.Address
+	}
+	out["tls"] = tlsMap
 
 	applyDialerOptions(out, node)
 	return out, nil
 }
 
-// compileRawHysteria2Outbound compiles a raw settings/streamSettings dictionary into a Sing-box Hysteria 2 outbound object.
+// compileRawHysteria2Outbound normalizes raw DB/panel dictionaries into an ast.ServerProfile and delegates to buildHysteria2Outbound.
 func compileRawHysteria2Outbound(tag string, sMap, tsMap map[string]interface{}) map[string]interface{} {
-	hyOb := map[string]interface{}{
-		"type": "hysteria2",
-		"tag":  tag,
+	node := &ast.ServerProfile{
+		Protocol: ast.ProtoHysteria2,
+		Port:     443,
+		Security: ast.SecurityTLS,
 	}
 
-	server, portRaw, password := extractRawHysteria2Base(hyOb, sMap, tsMap)
-	hyOb["server"] = server
-	if password != "" {
-		hyOb["password"] = password
-	}
-	applyRawHysteria2Ports(hyOb, portRaw, sMap)
-	hyOb["tls"] = buildRawHysteria2TLS(server, sMap, tsMap)
-	applyRawDialer(hyOb, sMap, tsMap)
-	return hyOb
-}
-
-func extractRawHysteria2Base(hyOb, sMap, tsMap map[string]interface{}) (server string, portRaw interface{}, password string) {
-	if sMap != nil {
-		server = common.FirstMapStr(sMap, "server", "address", "host")
-		portRaw = common.FirstMapVal(sMap, "port", "server_port", "port_hopping", "hop")
-		password = common.FirstMapStr(sMap, "password", "auth", "auth_str", "uuid")
-
-		extractFromVnextOrServers(sMap, &server, &portRaw, &password)
-		applyRawHysteria2Obfs(hyOb, sMap)
-
-		if up, ok := sMap["up_mbps"]; ok {
-			hyOb["up_mbps"] = up
-		}
-		if down, ok := sMap["down_mbps"]; ok {
-			hyOb["down_mbps"] = down
-		}
-	}
-
+	var hySet, fmMap map[string]interface{}
 	if tsMap != nil {
-		if hySettings, ok := tsMap["hysteriaSettings"].(map[string]interface{}); ok {
-			if portRaw == nil {
-				if hop, ok := hySettings["hop"]; ok {
-					portRaw = hop
+		hySet = common.ParseMapOrJSON(common.FirstMapVal(tsMap, "hysteriaSettings", "hysteria"))
+		fmMap = common.ParseMapOrJSON(tsMap["finalmask"])
+	}
+
+	var portRaw interface{}
+	if sMap != nil {
+		node.Address = common.FirstMapStr(sMap, "server", "address", "host")
+		portRaw = common.FirstMapVal(sMap, "port", "server_port")
+		node.Username = common.FirstMapStr(sMap, "username", "user")
+		node.Password = common.FirstMapStr(sMap, "password", "auth", "auth_str", "auth_password", "uuid")
+
+		extractFromVnextOrServers(sMap, &node.Address, &portRaw, &node.Username, &node.Password)
+
+		node.PortHopping = extractRawPortSpec(sMap, "port_hopping", "portHopping", "server_ports", "serverPorts", "hop", "ports", "mport")
+		node.HopInterval = common.ParseDurationField(common.FirstMapVal(sMap, "hop_interval", "hopInterval", "hop-interval"))
+		node.HopIntervalMax = common.ParseDurationField(common.FirstMapVal(sMap, "hop_interval_max", "hopIntervalMax"))
+		node.BBRProfile = common.FirstMapStr(sMap, "bbr_profile", "bbrProfile")
+		if b, ok := common.ParseBoolValue(common.FirstMapVal(sMap, "brutal_debug", "brutalDebug")); ok && b {
+			node.BrutalDebug = true
+		}
+		if b, ok := common.ParseBoolValue(common.FirstMapVal(sMap, "disable_chrome_parrot", "disableChromeParrot")); ok && b {
+			node.DisableChromeParrot = true
+		}
+		node.QUICMaxIdleTimeout = common.ParseDurationField(common.FirstMapVal(sMap, "idle_timeout", "idleTimeout", "quic_max_idle_timeout", "quicMaxIdleTimeout"))
+		node.QUICKeepAlivePeriod = common.ParseDurationField(common.FirstMapVal(sMap, "keep_alive_period", "keepAlivePeriod", "quic_keep_alive_period", "quicKeepAlivePeriod"))
+		if sw := common.ParseIntValue(common.FirstMapVal(sMap, "stream_receive_window", "streamReceiveWindow", "quic_init_stream_receive_window", "quicInitStreamReceiveWindow")); sw > 0 {
+			node.QUICInitStreamReceiveWindow = uint64(sw)
+		}
+		if cw := common.ParseIntValue(common.FirstMapVal(sMap, "connection_receive_window", "connectionReceiveWindow", "quic_init_conn_receive_window", "quicInitConnReceiveWindow")); cw > 0 {
+			node.QUICInitConnReceiveWindow = uint64(cw)
+		}
+		if b, ok := common.ParseBoolValue(common.FirstMapVal(sMap, "disable_path_mtu_discovery", "disablePathMtuDiscovery")); ok && b {
+			node.DisablePathMTUDiscovery = true
+		}
+		for _, k := range []string{"realm", "max_concurrent_streams", "maxConcurrentStreams", "initial_packet_size", "initialPacketSize"} {
+			if v, ok := sMap[k]; ok && v != nil {
+				if node.Extra == nil {
+					node.Extra = map[string]interface{}{}
+				}
+				node.Extra[k] = v
+			}
+		}
+	}
+
+	if len(hySet) > 0 {
+		if node.Username == "" {
+			node.Username = common.FirstMapStr(hySet, "username", "user")
+		}
+		if node.Password == "" {
+			node.Password = common.FirstMapStr(hySet, "auth", "password")
+		}
+		if node.PortHopping == "" {
+			node.PortHopping = extractRawPortSpec(hySet, "hop", "port_hopping", "portHopping", "ports", "mport")
+		}
+		if node.HopInterval == "" {
+			node.HopInterval = common.ParseDurationField(common.FirstMapVal(hySet, "hop_interval", "hopInterval", "hop-interval"))
+		}
+		if !node.DisablePathMTUDiscovery {
+			if b, ok := common.ParseBoolValue(common.FirstMapVal(hySet, "disable_path_mtu_discovery", "disablePathMtuDiscovery")); ok && b {
+				node.DisablePathMTUDiscovery = true
+			}
+		}
+	}
+
+	if node.Password == "" && tsMap != nil {
+		node.Password = common.FirstMapStr(tsMap, "password", "auth")
+	}
+
+	var fmObfsType, fmObfsPwd, fmPorts, fmInterval string
+	var fmQP map[string]interface{}
+	if len(fmMap) > 0 {
+		fmQP = common.ParseMapOrJSON(fmMap["quicParams"])
+		for _, mask := range common.UnmarshalAnyMapSlice(fmMap["udp"]) {
+			mType := strings.ToLower(strings.TrimSpace(common.FirstMapStr(mask, "type")))
+			mSet := common.ParseMapOrJSON(mask["settings"])
+			switch mType {
+			case "salamander", "gecko":
+				if fmObfsPwd == "" {
+					if pwd := common.FirstMapStr(mSet, "password"); pwd != "" {
+						fmObfsType = mType
+						fmObfsPwd = pwd
+					}
+				}
+			case "udphop":
+				if fmPorts == "" {
+					fmPorts = extractRawPortSpec(mSet, "ports")
+				}
+				if fmInterval == "" {
+					fmInterval = common.ParseDurationField(mSet["interval"])
 				}
 			}
-			if password == "" {
-				password = common.FirstMapStr(hySettings, "auth", "password")
+		}
+	}
+	if node.PortHopping == "" && fmPorts != "" {
+		node.PortHopping = fmPorts
+	}
+	if node.HopInterval == "" && fmInterval != "" {
+		node.HopInterval = fmInterval
+	}
+
+	applyRawPortToHysteriaNode(node, portRaw)
+
+	if upMbps := extractRawHysteriaBandwidth(
+		[]map[string]interface{}{sMap, hySet},
+		[]string{"up_mbps", "upMbps", "bandwidth_up", "bandwidthUp", "up", "brutal_up", "brutalUp"},
+		fmQP, "brutalUp", "brutal_up",
+	); upMbps > 0 {
+		node.BandwidthUp = strconv.Itoa(upMbps) + " mbps"
+	}
+	if downMbps := extractRawHysteriaBandwidth(
+		[]map[string]interface{}{sMap, hySet},
+		[]string{"down_mbps", "downMbps", "bandwidth_down", "bandwidthDown", "down", "brutal_down", "brutalDown"},
+		fmQP, "brutalDown", "brutal_down",
+	); downMbps > 0 {
+		node.BandwidthDown = strconv.Itoa(downMbps) + " mbps"
+	}
+
+	obfsType, obfsPassword := extractRawHysteria2Obfs(sMap, hySet)
+	if obfsPassword == "" && fmObfsPwd != "" && !strings.EqualFold(obfsType, "none") {
+		if obfsType == "" {
+			obfsType = fmObfsType
+		}
+		obfsPassword = fmObfsPwd
+	}
+	if obfsType != "" && !strings.EqualFold(obfsType, "none") {
+		node.ObfsType = obfsType
+	}
+	if obfsPassword != "" && !strings.EqualFold(obfsType, "none") {
+		node.ObfsPassword = obfsPassword
+	}
+
+	hydrateRawServerProfileTLS(node, sMap, tsMap)
+	node.Security = ast.SecurityTLS
+	applyRawDialerFieldsToNode(node, sMap, tsMap)
+
+	out, _ := buildHysteria2Outbound(tag, node)
+	return out
+}
+
+func extractRawPortSpec(m map[string]interface{}, keys ...string) string {
+	if len(m) == 0 {
+		return ""
+	}
+	for _, k := range keys {
+		val, exists := m[k]
+		if !exists || val == nil {
+			continue
+		}
+		switch v := val.(type) {
+		case string:
+			if tr := strings.TrimSpace(v); tr != "" {
+				return tr
+			}
+		case []string, []interface{}:
+			if list := common.ExtractStringList(v); len(list) > 0 {
+				return strings.Join(list, ",")
 			}
 		}
 	}
-	return server, portRaw, password
+	return ""
 }
 
-func extractFromVnextOrServers(sMap map[string]interface{}, server *string, portRaw *interface{}, password *string) {
+func applyRawPortToHysteriaNode(node *ast.ServerProfile, portRaw interface{}) {
+	if portRaw == nil {
+		return
+	}
+	if pStr, ok := portRaw.(string); ok {
+		trimmed := strings.TrimSpace(pStr)
+		if trimmed == "" {
+			return
+		}
+		if strings.ContainsAny(trimmed, "-,:") {
+			if node.PortHopping == "" {
+				node.PortHopping = trimmed
+			}
+			firstTok := strings.Split(strings.Split(strings.Split(trimmed, ",")[0], "-")[0], ":")[0]
+			if p := common.ParseIntValue(firstTok); p > 0 {
+				node.Port = p
+			}
+			return
+		}
+	}
+	if p := common.ParseIntValue(portRaw); p > 0 {
+		node.Port = p
+	}
+}
+
+func extractRawHysteriaBandwidth(maps []map[string]interface{}, keys []string, qp map[string]interface{}, qpKeys ...string) int {
+	for _, m := range maps {
+		if len(m) == 0 {
+			continue
+		}
+		for _, k := range keys {
+			val, exists := m[k]
+			if !exists || val == nil {
+				continue
+			}
+			if bw := common.ParseBandwidth(shared.ToStr(val)); bw > 0 {
+				return bw
+			}
+		}
+	}
+	if len(qp) > 0 {
+		for _, k := range qpKeys {
+			if val, exists := qp[k]; exists && val != nil {
+				if bw := common.ParseBandwidth(shared.ToStr(val)); bw > 0 {
+					return bw
+				}
+			}
+		}
+	}
+	return 0
+}
+
+func extractRawHysteria2Obfs(sMap, hySet map[string]interface{}) (string, string) {
+	var obfsType, obfsPassword string
+	readObfs := func(m map[string]interface{}) {
+		if len(m) == 0 {
+			return
+		}
+		if obfsRaw, ok := m["obfs"]; ok && obfsRaw != nil {
+			switch v := obfsRaw.(type) {
+			case string:
+				if obfsType == "" {
+					obfsType = strings.TrimSpace(v)
+				}
+			case map[string]interface{}:
+				if obfsType == "" {
+					obfsType = strings.TrimSpace(common.FirstMapStr(v, "type"))
+				}
+				if obfsPassword == "" {
+					obfsPassword = strings.TrimSpace(common.FirstMapStr(v, "password"))
+				}
+				for _, subKey := range []string{"salamander", "gecko"} {
+					if sub := common.ParseMapOrJSON(v[subKey]); len(sub) > 0 {
+						if obfsType == "" {
+							obfsType = subKey
+						}
+						if obfsPassword == "" {
+							obfsPassword = strings.TrimSpace(common.FirstMapStr(sub, "password"))
+						}
+					}
+				}
+			}
+		}
+		if obfsType == "" {
+			obfsType = strings.TrimSpace(common.FirstMapStr(m, "obfs_type", "obfsType"))
+		}
+		if obfsPassword == "" {
+			obfsPassword = strings.TrimSpace(common.FirstMapStr(m, "obfs_password", "obfsPassword", "obfs-password"))
+		}
+	}
+	readObfs(sMap)
+	readObfs(hySet)
+	if strings.EqualFold(obfsType, "none") {
+		return "", ""
+	}
+	return obfsType, obfsPassword
+}
+
+func extractFromVnextOrServers(sMap map[string]interface{}, server *string, portRaw *interface{}, username, password *string) {
 	if vnextRaw, ok := sMap["vnext"].([]interface{}); ok && len(vnextRaw) > 0 {
 		if firstVnext, ok := vnextRaw[0].(map[string]interface{}); ok {
 			if *server == "" {
@@ -219,9 +447,12 @@ func extractFromVnextOrServers(sMap map[string]interface{}, server *string, port
 			if *portRaw == nil {
 				*portRaw = firstVnext["port"]
 			}
-			if *password == "" {
-				if usersRaw, ok := firstVnext["users"].([]interface{}); ok && len(usersRaw) > 0 {
-					if firstUser, ok := usersRaw[0].(map[string]interface{}); ok {
+			if usersRaw, ok := firstVnext["users"].([]interface{}); ok && len(usersRaw) > 0 {
+				if firstUser, ok := usersRaw[0].(map[string]interface{}); ok {
+					if *username == "" {
+						*username = common.FirstMapStr(firstUser, "username", "user")
+					}
+					if *password == "" {
 						*password = common.FirstMapStr(firstUser, "password", "id")
 					}
 				}
@@ -236,133 +467,12 @@ func extractFromVnextOrServers(sMap map[string]interface{}, server *string, port
 			if *portRaw == nil {
 				*portRaw = common.FirstMapVal(firstSrv, "port", "server_port")
 			}
+			if *username == "" {
+				*username = common.FirstMapStr(firstSrv, "username", "user")
+			}
 			if *password == "" {
 				*password = common.FirstMapStr(firstSrv, "password", "auth")
 			}
 		}
 	}
-}
-
-func applyRawHysteria2Obfs(hyOb, sMap map[string]interface{}) {
-	obfsType, _ := sMap["obfs_type"].(string)
-	obfsPassword, _ := sMap["obfs_password"].(string)
-	if obfsMapRaw, ok := sMap["obfs"].(map[string]interface{}); ok {
-		if ot, ok := obfsMapRaw["type"].(string); ok && ot != "" {
-			obfsType = ot
-		}
-		if op, ok := obfsMapRaw["password"].(string); ok && op != "" {
-			obfsPassword = op
-		}
-		if sal, ok := obfsMapRaw["salamander"].(map[string]interface{}); ok {
-			if op, ok := sal["password"].(string); ok && op != "" {
-				obfsPassword = op
-			}
-		}
-		if gec, ok := obfsMapRaw["gecko"].(map[string]interface{}); ok {
-			if op, ok := gec["password"].(string); ok && op != "" {
-				obfsPassword = op
-			}
-		}
-	}
-	if obfsType != "" {
-		obfsEntry := map[string]interface{}{"type": obfsType}
-		if obfsPassword != "" {
-			obfsEntry["password"] = obfsPassword
-		}
-		hyOb["obfs"] = obfsEntry
-	}
-}
-
-func applyRawHysteria2Ports(hyOb map[string]interface{}, portRaw interface{}, sMap map[string]interface{}) {
-	if portRaw == nil {
-		return
-	}
-	switch v := portRaw.(type) {
-	case float64:
-		hyOb["server_port"] = int(v)
-	case int:
-		hyOb["server_port"] = v
-	case string:
-		vTrim := strings.TrimSpace(v)
-		if strings.Contains(vTrim, "-") || strings.Contains(vTrim, ",") || strings.Contains(vTrim, ":") {
-			var ports []string
-			for _, p := range strings.Split(vTrim, ",") {
-				if pClean := strings.TrimSpace(p); pClean != "" {
-					ports = append(ports, strings.ReplaceAll(pClean, "-", ":"))
-				}
-			}
-			if len(ports) > 0 {
-				hyOb["server_ports"] = ports
-				hopInterval := common.FirstMapStr(sMap, "hop_interval", "hopInterval")
-				if hopInterval == "" {
-					hopInterval = "300s"
-				}
-				hyOb["hop_interval"] = hopInterval
-			}
-			return
-		}
-		var pInt int
-		for _, c := range vTrim {
-			if c >= '0' && c <= '9' {
-				pInt = pInt*10 + int(c-'0')
-			}
-		}
-		if pInt > 0 {
-			hyOb["server_port"] = pInt
-		}
-	}
-}
-
-func buildRawHysteria2TLS(server string, sMap, tsMap map[string]interface{}) map[string]interface{} {
-	tlsMap := map[string]interface{}{"enabled": true}
-	var spkiPins []string
-	if tsMap != nil {
-		if tlsSettings, ok := tsMap["tlsSettings"].(map[string]interface{}); ok {
-			if sn, ok := tlsSettings["serverName"].(string); ok && sn != "" {
-				tlsMap["server_name"] = sn
-			}
-			if allowInsecure, ok := tlsSettings["allowInsecure"].(bool); ok && allowInsecure {
-				tlsMap["insecure"] = true
-			}
-			if alpn := common.ExtractStringList(tlsSettings["alpn"]); len(alpn) > 0 {
-				tlsMap["alpn"] = alpn
-			}
-			spkiPins = filterSingboxSPKIPins(common.ExtractStringList(common.FirstMapVal(tlsSettings, "certificatePublicKeySha256", "certificate_public_key_sha256")))
-			if len(spkiPins) == 0 {
-				spkiPins = filterSingboxSPKIPins(common.ExtractStringList(common.FirstMapVal(tlsSettings, "pinnedPeerCertSha256", "pinSHA256", "pin_sha256")))
-			}
-		}
-		if sName, ok := tsMap["serverName"].(string); ok && sName != "" {
-			tlsMap["server_name"] = sName
-		}
-		if len(spkiPins) == 0 {
-			spkiPins = filterSingboxSPKIPins(common.ExtractStringList(common.FirstMapVal(tsMap, "certificatePublicKeySha256", "certificate_public_key_sha256")))
-		}
-		if len(spkiPins) == 0 {
-			spkiPins = filterSingboxSPKIPins(common.ExtractStringList(common.FirstMapVal(tsMap, "pinnedPeerCertSha256", "pinSHA256", "pin_sha256")))
-		}
-	}
-	if sMap != nil {
-		if sn := common.FirstMapStr(sMap, "sni", "server_name"); sn != "" {
-			tlsMap["server_name"] = sn
-		}
-		if insecure, ok := sMap["insecure"].(bool); ok && insecure {
-			tlsMap["insecure"] = true
-		} else if allowInsecure, ok := sMap["allowInsecure"].(bool); ok && allowInsecure {
-			tlsMap["insecure"] = true
-		}
-		if len(spkiPins) == 0 {
-			spkiPins = filterSingboxSPKIPins(common.ExtractStringList(common.FirstMapVal(sMap, "certificatePublicKeySha256", "certificate_public_key_sha256")))
-		}
-		if len(spkiPins) == 0 {
-			spkiPins = filterSingboxSPKIPins(common.ExtractStringList(common.FirstMapVal(sMap, "pinnedPeerCertSha256", "pinSHA256", "pin_sha256")))
-		}
-	}
-	if len(spkiPins) > 0 {
-		tlsMap["certificate_public_key_sha256"] = spkiPins
-	}
-	if _, ok := tlsMap["server_name"]; !ok && server != "" && net.ParseIP(server) == nil {
-		tlsMap["server_name"] = server
-	}
-	return tlsMap
 }

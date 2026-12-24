@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/blackalex1/sentinel-core/pkg/common"
 	"github.com/blackalex1/sentinel-core/pkg/i18n"
 )
 
@@ -32,25 +32,11 @@ var (
 )
 
 func isLocalOrSpecialIP(raw string) bool {
-	trimmed := strings.Trim(strings.TrimSpace(raw), "[]")
-	if trimmed == "" || strings.EqualFold(trimmed, "unknown") {
-		return true
-	}
-	if strings.HasPrefix(trimmed, "127.") ||
-		strings.HasPrefix(trimmed, "192.168.") ||
-		strings.HasPrefix(trimmed, "10.") ||
-		strings.HasPrefix(trimmed, "172.16.") {
-		return true
-	}
-	parsed := net.ParseIP(trimmed)
-	if parsed == nil {
-		return false
-	}
-	return parsed.IsLoopback() ||
-		parsed.IsPrivate() ||
-		parsed.IsLinkLocalUnicast() ||
-		parsed.IsLinkLocalMulticast() ||
-		parsed.IsUnspecified()
+	return common.IsPrivateOrLocalIP(raw, common.IPCheckOptions{
+		EmptyIsPrivate:     true,
+		MatchPartialPrefix: true,
+		IncludeUnspecified: true,
+	})
 }
 
 func formatGeoIPSummary(country, city, org string) string {
@@ -130,32 +116,36 @@ func storeGeoIPCache(ip string, res GeoIPResult) {
 	geoIPCache[ip] = res
 }
 
-func queryIPAPI(ctx context.Context, client *http.Client, baseURL, ip string) (GeoIPResult, bool) {
-	reqURL := strings.TrimRight(baseURL, "/") + "/" + url.PathEscape(ip)
+func fetchGeoIPJSON(ctx context.Context, client *http.Client, reqURL string, target any) bool {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return GeoIPResult{}, false
+		return false
 	}
 	req.Header.Set("User-Agent", "SentinelCore/1.0")
 	resp, err := client.Do(req)
 	if err != nil {
-		return GeoIPResult{}, false
+		return false
 	}
-	defer closeQuietly(resp.Body)
+	defer common.CloseQuietly(resp.Body)
 	if resp.StatusCode != http.StatusOK {
-		return GeoIPResult{}, false
+		return false
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 32*1024))
 	if err != nil {
-		return GeoIPResult{}, false
+		return false
 	}
+	return json.Unmarshal(body, target) == nil
+}
+
+func queryIPAPI(ctx context.Context, client *http.Client, baseURL, ip string) (GeoIPResult, bool) {
+	reqURL := strings.TrimRight(baseURL, "/") + "/" + url.PathEscape(ip)
 	var data struct {
 		Status  string `json:"status"`
 		Country string `json:"country"`
 		City    string `json:"city"`
 		Org     string `json:"org"`
 	}
-	if err := json.Unmarshal(body, &data); err != nil || !strings.EqualFold(data.Status, "success") {
+	if !fetchGeoIPJSON(ctx, client, reqURL, &data) || !strings.EqualFold(data.Status, "success") {
 		return GeoIPResult{}, false
 	}
 	return GeoIPResult{
@@ -170,23 +160,6 @@ func queryIPAPI(ctx context.Context, client *http.Client, baseURL, ip string) (G
 
 func queryIPWho(ctx context.Context, client *http.Client, baseURL, ip string) (GeoIPResult, bool) {
 	reqURL := fmt.Sprintf("%s/%s?output=json", strings.TrimRight(baseURL, "/"), url.PathEscape(ip))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
-	if err != nil {
-		return GeoIPResult{}, false
-	}
-	req.Header.Set("User-Agent", "SentinelCore/1.0")
-	resp, err := client.Do(req)
-	if err != nil {
-		return GeoIPResult{}, false
-	}
-	defer closeQuietly(resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		return GeoIPResult{}, false
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 32*1024))
-	if err != nil {
-		return GeoIPResult{}, false
-	}
 	var data struct {
 		Success    bool   `json:"success"`
 		Country    string `json:"country"`
@@ -196,13 +169,10 @@ func queryIPWho(ctx context.Context, client *http.Client, baseURL, ip string) (G
 			ISP string `json:"isp"`
 		} `json:"connection"`
 	}
-	if err := json.Unmarshal(body, &data); err != nil || !data.Success {
+	if !fetchGeoIPJSON(ctx, client, reqURL, &data) || !data.Success {
 		return GeoIPResult{}, false
 	}
-	org := data.Connection.Org
-	if org == "" {
-		org = data.Connection.ISP
-	}
+	org := common.FirstNonEmpty(data.Connection.Org, data.Connection.ISP)
 	return GeoIPResult{
 		Success: true,
 		IP:      ip,

@@ -17,12 +17,20 @@ func strOrDefault(v, def string) string {
 }
 
 func buildCanonicalStreamSettings(vals map[string]interface{}, prof *ast.ServerProfile, defNet, defSec string) map[string]interface{} {
-	net := firstStr([]map[string]interface{}{vals}, "network", "transport")
+	net := strings.ToLower(strings.TrimSpace(firstStr([]map[string]interface{}{vals}, "network", "transport")))
 	if net == "" {
 		net = defNet
 	}
-	sec := firstStr([]map[string]interface{}{vals}, "security")
+	if prof != nil && (prof.Protocol == "hysteria2" || prof.Protocol == "hysteria1" || prof.Protocol == "tuic") {
+		if net != "quic" && !(prof.Protocol == "hysteria2" && net == "hysteria") {
+			net = defNet
+		}
+	}
+	sec := strings.ToLower(strings.TrimSpace(firstStr([]map[string]interface{}{vals}, "security")))
 	if sec == "" {
+		sec = defSec
+	}
+	if prof != nil && !outboundSupportsReality(prof.Protocol) && sec == "reality" {
 		sec = defSec
 	}
 	ss := map[string]interface{}{"network": net, "security": sec}
@@ -197,7 +205,7 @@ func BuildCanonicalDBOutboundFromFlat(protocol string, flatValues map[string]int
 
 	host := firstStr([]map[string]interface{}{vals}, "host", "address", "server")
 	port := parsePortInt(vals["port"])
-	if rawP := strVal(vals["port"]); strings.Contains(rawP, "-") || strings.Contains(rawP, ",") {
+	if rawP := strVal(vals["port"]); strings.ContainsAny(rawP, "-,:") {
 		if prof.PortHopping == "" {
 			prof.PortHopping = rawP
 		}
@@ -299,16 +307,45 @@ func BuildCanonicalDBOutboundFromFlat(protocol string, flatValues map[string]int
 		}
 	default:
 		outSettings = parseJSONOrMap(vals)
-		delete(outSettings, "protocol")
-		delete(outSettings, "remark")
-		delete(outSettings, "tag")
-		delete(outSettings, "enable")
+		for _, k := range []string{
+			"protocol", "remark", "tag", "enable",
+			"security", "network", "transport",
+			"tlsSettings", "tls_settings", "realitySettings", "reality_settings",
+			"wsSettings", "ws_settings", "grpcSettings", "grpc_settings",
+			"xhttpSettings", "xhttp_settings", "splithttpSettings",
+			"httpupgradeSettings", "httpupgrade_settings", "httpSettings", "h2Settings",
+			"kcpSettings", "tcpSettings", "hysteriaSettings", "hysteria",
+			"sockopt", "muxConfig", "vnext", "servers",
+		} {
+			delete(outSettings, k)
+		}
+		if !outboundSupportsReality(proto) || !strings.EqualFold(prof.Security, "reality") {
+			for _, k := range []string{
+				"publicKey", "public_key", "pbk",
+				"shortId", "short_id", "sid",
+				"spiderX", "spider_x", "spx",
+				"mldsa65Verify", "mldsa65_verify", "pqv",
+			} {
+				delete(outSettings, k)
+			}
+		}
+		if proto == "hysteria2" || proto == "hysteria1" || proto == "anytls" || proto == "naive" || proto == "shadowtls" || proto == "tuic" {
+			for _, k := range []string{"flow", "encryption", "alterId", "vmessSecurity", "headerType", "xhttpMode", "xhttpExtra"} {
+				delete(outSettings, k)
+			}
+			if proto != "tuic" {
+				delete(outSettings, "uuid")
+			}
+		}
 		if host != "" {
 			outSettings["server"] = host
 			outSettings["host"] = host
 		}
 		if port > 0 {
 			outSettings["port"] = port
+		}
+		if prof.PortHopping != "" && firstStr([]map[string]interface{}{outSettings}, "portHopping", "port_hopping", "serverPorts", "server_ports", "hop", "ports", "mport") == "" {
+			outSettings["portHopping"] = prof.PortHopping
 		}
 		defNet := "tcp"
 		if proto == "hysteria2" || proto == "hysteria1" || proto == "tuic" {

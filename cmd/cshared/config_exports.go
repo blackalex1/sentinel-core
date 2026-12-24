@@ -21,189 +21,122 @@ import (
 func SentinelSetLanguage(lang *C.char) *C.char {
 	goLang := safeGoString(lang)
 	i18n.SetLocale(i18n.Locale(strings.ToLower(strings.TrimSpace(goLang))))
-	respBytes, _ := json.Marshal(map[string]any{
+	return marshalJSONC(map[string]any{
 		"success":  true,
 		"language": string(i18n.GetLocale()),
 	})
-	return C.CString(string(respBytes))
 }
 
 //export SentinelGetLanguage
 func SentinelGetLanguage() *C.char {
-	respBytes, _ := json.Marshal(map[string]any{
+	return marshalJSONC(map[string]any{
 		"success":  true,
 		"language": string(i18n.GetLocale()),
 	})
-	return C.CString(string(respBytes))
 }
 
 //export SentinelLoadLocalesDir
 func SentinelLoadLocalesDir(dirPath *C.char) *C.char {
-	dir := safeGoString(dirPath)
-	if err := i18n.LoadLocalesDir(dir); err != nil {
-		errResp, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		return C.CString(string(errResp))
+	if err := i18n.LoadLocalesDir(safeGoString(dirPath)); err != nil {
+		return marshalErrorC(err.Error())
 	}
-	return C.CString(`{"success": true}`)
+	return marshalSuccessC()
 }
 
 //export SentinelBuildConfig
 func SentinelBuildConfig(specJSON *C.char) *C.char {
-	goSpecJSON := safeGoString(specJSON)
-
-	var spec ast.ConfigSpec
-	if err := json.Unmarshal([]byte(goSpecJSON), &spec); err != nil {
-		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
-		return C.CString(string(errResp))
+	spec, errPtr := unmarshalReqErrOnlyC[ast.ConfigSpec](specJSON)
+	if errPtr != nil {
+		return errPtr
 	}
-
 	res, err := builder.BuildClientConfig(&spec)
 	if err != nil {
-		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrOnlyC(err.Error())
 	}
-
-	respBytes, _ := json.Marshal(res)
-	return C.CString(string(respBytes))
+	return marshalJSONC(res)
 }
 
 //export SentinelBuildServerConfig
 func SentinelBuildServerConfig(specJSON *C.char) *C.char {
-	goSpecJSON := safeGoString(specJSON)
-
-	var spec ast.ConfigSpec
-	if err := json.Unmarshal([]byte(goSpecJSON), &spec); err != nil {
-		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
-		return C.CString(string(errResp))
+	spec, errPtr := unmarshalReqErrOnlyC[ast.ConfigSpec](specJSON)
+	if errPtr != nil {
+		return errPtr
 	}
-
 	cfg, err := builder.BuildServerConfigFromSpec(&spec)
 	if err != nil {
-		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrOnlyC(err.Error())
 	}
-
-	respBytes, _ := json.Marshal(map[string]string{"config": cfg})
-	return C.CString(string(respBytes))
+	return marshalJSONC(map[string]string{"config": cfg})
 }
 
 //export SentinelParseURI
 func SentinelParseURI(rawURI *C.char) *C.char {
-	goURI := safeGoString(rawURI)
-	profile, err := parser.ParseURI(goURI)
+	profile, err := parser.ParseURI(safeGoString(rawURI))
 	if err != nil {
-		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrOnlyC(err.Error())
 	}
-
-	jsonBytes, _ := json.Marshal(profile)
-	return C.CString(string(jsonBytes))
+	return marshalJSONC(profile)
 }
 
 //export SentinelParseSubscription
 func SentinelParseSubscription(subscriptionContent *C.char) *C.char {
-	goContent := safeGoString(subscriptionContent)
-	profiles, err := parser.ParseSubscription(goContent)
+	profiles, err := parser.ParseSubscription(safeGoString(subscriptionContent))
 	if err != nil {
-		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrOnlyC(err.Error())
 	}
-
-	jsonBytes, _ := json.Marshal(profiles)
-	return C.CString(string(jsonBytes))
+	return marshalJSONC(profiles)
 }
 
 //export SentinelBatchCheckProxies
 func SentinelBatchCheckProxies(proxiesJSON *C.char, targetHost *C.char, targetPort C.int, useTLS C.int, timeoutMs C.int, concurrency C.int) *C.char {
-	goProxiesJSON := safeGoString(proxiesJSON)
-	var proxies []string
-	if err := json.Unmarshal([]byte(goProxiesJSON), &proxies); err != nil {
-		// Fallback: split lines if it's plain text list
-		for _, line := range strings.Split(goProxiesJSON, "\n") {
-			l := strings.TrimSpace(line)
-			if l != "" && !strings.HasPrefix(l, "#") {
-				proxies = append(proxies, l)
-			}
-		}
-	}
-
-	host := safeGoString(targetHost)
+	proxies := parseProxyListInput(safeGoString(proxiesJSON))
 	tOut := time.Duration(timeoutMs) * time.Millisecond
 	if tOut <= 0 {
 		tOut = 3500 * time.Millisecond
 	}
-
-	results := diagnostics.BatchCheckProxies(proxies, host, int(targetPort), useTLS != 0, tOut, int(concurrency))
-	jsonBytes, _ := json.Marshal(results)
-	return C.CString(string(jsonBytes))
+	return marshalJSONC(diagnostics.BatchCheckProxies(proxies, safeGoString(targetHost), int(targetPort), useTLS != 0, tOut, int(concurrency)))
 }
 
 //export SentinelFindFastestProxy
 func SentinelFindFastestProxy(proxiesJSON *C.char, targetHost *C.char, targetPort C.int, useTLS C.int, timeoutMs C.int, concurrency C.int) *C.char {
-	goProxiesJSON := safeGoString(proxiesJSON)
-	var proxies []string
-	if err := json.Unmarshal([]byte(goProxiesJSON), &proxies); err != nil {
-		for _, line := range strings.Split(goProxiesJSON, "\n") {
-			l := strings.TrimSpace(line)
-			if l != "" && !strings.HasPrefix(l, "#") {
-				proxies = append(proxies, l)
-			}
-		}
-	}
-
-	host := safeGoString(targetHost)
+	proxies := parseProxyListInput(safeGoString(proxiesJSON))
 	tOut := time.Duration(timeoutMs) * time.Millisecond
 	if tOut <= 0 {
 		tOut = 3500 * time.Millisecond
 	}
-
-	best := diagnostics.FindFastestWorkingProxy(proxies, host, int(targetPort), useTLS != 0, tOut, int(concurrency))
+	best := diagnostics.FindFastestWorkingProxy(proxies, safeGoString(targetHost), int(targetPort), useTLS != 0, tOut, int(concurrency))
 	if best == nil {
 		return C.CString("null")
 	}
-
-	jsonBytes, _ := json.Marshal(best)
-	return C.CString(string(jsonBytes))
+	return marshalJSONC(best)
 }
 
 //export SentinelBuildFailoverClientConfig
 func SentinelBuildFailoverClientConfig(profilesJSON *C.char, targetCoreStr *C.char, socksPort C.int, httpPort C.int, healthCheckURL *C.char) *C.char {
-	goProfilesJSON := safeGoString(profilesJSON)
 	var profiles []*ast.ServerProfile
-	if err := json.Unmarshal([]byte(goProfilesJSON), &profiles); err != nil {
-		errResp, _ := json.Marshal(map[string]string{"error": fmt.Sprintf("invalid profiles JSON: %v", err)})
-		return C.CString(string(errResp))
+	if err := json.Unmarshal([]byte(safeGoString(profilesJSON)), &profiles); err != nil {
+		return marshalErrOnlyC(fmt.Sprintf("invalid profiles JSON: %v", err))
 	}
-
 	coreName := ast.TargetCore(safeGoString(targetCoreStr))
 	if coreName == "" {
 		coreName = ast.CoreSingBox
 	}
-	hURL := safeGoString(healthCheckURL)
-
-	res, err := builder.BuildFailoverClientConfig(profiles, coreName, int(socksPort), int(httpPort), hURL)
+	res, err := builder.BuildFailoverClientConfig(profiles, coreName, int(socksPort), int(httpPort), safeGoString(healthCheckURL))
 	if err != nil {
-		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrOnlyC(err.Error())
 	}
-
-	respBytes, _ := json.Marshal(res)
-	return C.CString(string(respBytes))
+	return marshalJSONC(res)
 }
 
 //export SentinelGenerateURI
 func SentinelGenerateURI(profileJSON *C.char) *C.char {
-	goJSON := safeGoString(profileJSON)
-	var p ast.ServerProfile
-	if err := json.Unmarshal([]byte(goJSON), &p); err != nil {
-		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
-		return C.CString(string(errResp))
+	p, errPtr := unmarshalReqErrOnlyC[ast.ServerProfile](profileJSON)
+	if errPtr != nil {
+		return errPtr
 	}
 	uri, err := parser.GenerateURI(&p)
 	if err != nil {
-		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrOnlyC(err.Error())
 	}
-	respBytes, _ := json.Marshal(map[string]string{"uri": uri})
-	return C.CString(string(respBytes))
+	return marshalJSONC(map[string]string{"uri": uri})
 }

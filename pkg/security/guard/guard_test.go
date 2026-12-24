@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 )
 
 func TestProcessWhitelist(t *testing.T) {
@@ -199,4 +200,38 @@ func TestSensitivePortMonitor_BoundedMemory(t *testing.T) {
 		t.Fatalf("expected ipProbes to be bounded under 10500, got %d", probeCount)
 	}
 }
+
+func TestAlertThrottleManager_CooldownAndStorm(t *testing.T) {
+	mgr := NewAlertThrottleManager()
+	fakeNow := time.Unix(1000, 0)
+	mgr.nowFunc = func() time.Time { return fakeNow }
+
+	// 1. Storm threshold 3, cooldown 30s, different alertKeys -> 1..3 allowed, 4th triggers storm, 5th suppressed silently
+	for i := 1; i <= 5; i++ {
+		res := mgr.Evaluate("remote", fmt.Sprintf("k%d", i), "vps1", 30, 30, 3)
+		if i <= 3 && !res.Allowed {
+			t.Fatalf("event %d should be allowed, got %+v", i, res)
+		}
+		if i == 4 && (!res.SuppressedByStorm || !res.StormTriggered) {
+			t.Fatalf("event 4 should trigger storm summary, got %+v", res)
+		}
+		if i == 5 && (!res.SuppressedByStorm || res.StormTriggered) {
+			t.Fatalf("event 5 should be silently suppressed by storm, got %+v", res)
+		}
+	}
+
+	// 2. Cooldown on identical alertKey
+	r1 := mgr.Evaluate("pve", "same_key", "", 15, 0, 0)
+	r2 := mgr.Evaluate("pve", "same_key", "", 15, 0, 0)
+	if !r1.Allowed || r2.Allowed || !r2.SuppressedByCooldown {
+		t.Fatalf("expected cooldown suppression on second identical key, got r1=%+v r2=%+v", r1, r2)
+	}
+
+	fakeNow = fakeNow.Add(16 * time.Second)
+	r3 := mgr.Evaluate("pve", "same_key", "", 15, 0, 0)
+	if !r3.Allowed {
+		t.Fatalf("expected alert to be allowed after cooldown elapsed, got %+v", r3)
+	}
+}
+
 

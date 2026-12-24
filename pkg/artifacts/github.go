@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/blackalex1/sentinel-core/pkg/common"
 )
 
 const defaultUserAgent = "Sentinel-Panel-Updater/1.0"
@@ -542,8 +544,8 @@ func CheckReleaseUpdate(req ReleaseCheckRequest) ReleaseCheckResult {
 		IsInstalled:      req.IsInstalled,
 		CurrentVersion:   curr,
 		LatestVersion:    latestVer,
-		StableVersion:    firstNonEmpty(stableVer, curr),
-		LatestAnyVersion: firstNonEmpty(latestAnyVer, curr),
+		StableVersion:    common.FirstNonEmptyTrimmed(stableVer, curr),
+		LatestAnyVersion: common.FirstNonEmptyTrimmed(latestAnyVer, curr),
 		LatestPrerelease: latestPre,
 		IsPrerelease:     latestPre,
 		HasUpdate:        hasUpdate,
@@ -554,11 +556,4 @@ func CheckReleaseUpdate(req ReleaseCheckRequest) ReleaseCheckResult {
 		ReleaseURL:       meta.ReleaseURL,
 		DownloadURL:      dlURL,
 	}
-}
-
-func firstNonEmpty(a, b string) string {
-	if strings.TrimSpace(a) != "" {
-		return a
-	}
-	return b
 }

@@ -4,89 +4,71 @@ package main
 #include <stdlib.h>
 */
 import "C"
-import (
-	"encoding/json"
-
-	"github.com/blackalex1/sentinel-core/pkg/crypto"
-)
+import "github.com/blackalex1/sentinel-core/pkg/crypto"
 
 //export SentinelGenerateX25519Keys
 func SentinelGenerateX25519Keys() *C.char {
 	kp, err := crypto.GenerateX25519KeyPair()
 	if err != nil {
-		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrOnlyC(err.Error())
 	}
-	respBytes, _ := json.Marshal(kp)
-	return C.CString(string(respBytes))
+	return marshalJSONC(kp)
 }
 
 //export SentinelGenerateWireGuardKeys
 func SentinelGenerateWireGuardKeys() *C.char {
 	kp, err := crypto.GenerateWireGuardKeyPair()
 	if err != nil {
-		errResp, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrorC(err.Error())
 	}
-	res := map[string]any{
+	return marshalJSONC(map[string]any{
 		"success":      true,
 		"privateKey":   kp.PrivateKey,
 		"publicKey":    kp.PublicKey,
 		"preSharedKey": kp.PreSharedKey,
-	}
-	respBytes, _ := json.Marshal(res)
-	return C.CString(string(respBytes))
+	})
 }
 
 //export SentinelGenerateVlessEncKeys
 func SentinelGenerateVlessEncKeys() *C.char {
 	keys, err := crypto.GenerateVlessEncKeys()
 	if err != nil {
-		errResp, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrorC(err.Error())
 	}
-	res := map[string]any{
+	return marshalJSONC(map[string]any{
 		"success":  true,
 		"x25519":   keys.X25519,
 		"mlkem768": keys.MLKEM768,
-	}
-	bytes, _ := json.Marshal(res)
-	return C.CString(string(bytes))
+	})
 }
 
 //export SentinelGenerateShadowsocksKey
 func SentinelGenerateShadowsocksKey(method *C.char) *C.char {
-	m := safeGoString(method)
-	key, err := crypto.GenerateShadowsocksKey(m)
+	key, err := crypto.GenerateShadowsocksKey(safeGoString(method))
 	if err != nil {
-		errResp, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrorC(err.Error())
 	}
-	res, _ := json.Marshal(map[string]any{"success": true, "password": key})
-	return C.CString(string(res))
+	return marshalJSONC(map[string]any{"success": true, "password": key})
 }
 
 //export SentinelGenerateMLDSA65Keys
 func SentinelGenerateMLDSA65Keys() *C.char {
 	kp, err := crypto.GenerateMLDSA65KeyPair()
 	if err != nil {
-		errResp, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrorC(err.Error())
 	}
-	res, _ := json.Marshal(map[string]any{
+	return marshalJSONC(map[string]any{
 		"success": true,
 		"seed":    kp.Seed,
 		"verify":  kp.Verify,
 	})
-	return C.CString(string(res))
 }
 
 //export SentinelGenerateECHKeys
 func SentinelGenerateECHKeys(serverName *C.char, format *C.char, outputPath *C.char) *C.char {
 	kp, err := crypto.GenerateECHKeyPair(safeGoString(serverName), safeGoString(format), safeGoString(outputPath))
 	if err != nil {
-		errResp, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrorC(err.Error())
 	}
 	res := map[string]any{
 		"success":       true,
@@ -98,72 +80,55 @@ func SentinelGenerateECHKeys(serverName *C.char, format *C.char, outputPath *C.c
 	if kp.ECHKeyPath != "" {
 		res["echKeyPath"] = kp.ECHKeyPath
 	}
-	data, _ := json.Marshal(res)
-	return C.CString(string(data))
+	return marshalJSONC(res)
 }
 
 //export SentinelEnsureSelfSignedCert
 func SentinelEnsureSelfSignedCert(reqJSON *C.char) *C.char {
-	var req crypto.CertRequest
-	if err := json.Unmarshal([]byte(safeGoString(reqJSON)), &req); err != nil {
-		errResp, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		return C.CString(string(errResp))
+	req, errPtr := unmarshalReqC[crypto.CertRequest](reqJSON)
+	if errPtr != nil {
+		return errPtr
 	}
 	status, err := crypto.EnsureSelfSignedCert(req)
 	if err != nil {
-		errResp, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrorC(err.Error())
 	}
-	data, _ := json.Marshal(status)
-	return C.CString(string(data))
+	return marshalJSONC(status)
 }
 
 //export SentinelInspectCertStatus
 func SentinelInspectCertStatus(reqJSON *C.char) *C.char {
-	var req crypto.CertRequest
-	if err := json.Unmarshal([]byte(safeGoString(reqJSON)), &req); err != nil {
-		errResp, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
-		return C.CString(string(errResp))
+	req, errPtr := unmarshalReqC[crypto.CertRequest](reqJSON)
+	if errPtr != nil {
+		return errPtr
 	}
-	status := crypto.InspectCertStatus(req)
-	data, _ := json.Marshal(status)
-	return C.CString(string(data))
+	return marshalJSONC(crypto.InspectCertStatus(req))
 }
 
 //export SentinelEncrypt
 func SentinelEncrypt(data *C.char, secret *C.char) *C.char {
-	plain := safeGoString(data)
-	sec := safeGoString(secret)
-	v, err := crypto.NewVault(sec)
+	v, err := crypto.NewVault(safeGoString(secret))
 	if err != nil {
-		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrOnlyC(err.Error())
 	}
-	payload, err := v.EncryptString(plain)
+	payload, err := v.EncryptString(safeGoString(data))
 	if err != nil {
-		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrOnlyC(err.Error())
 	}
-	res, _ := json.Marshal(map[string]string{"payload": payload})
-	return C.CString(string(res))
+	return marshalJSONC(map[string]string{"payload": payload})
 }
 
 //export SentinelDecrypt
 func SentinelDecrypt(payload *C.char, secret *C.char) *C.char {
-	cipherPayload := safeGoString(payload)
-	sec := safeGoString(secret)
-	v, err := crypto.NewVault(sec)
+	v, err := crypto.NewVault(safeGoString(secret))
 	if err != nil {
-		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrOnlyC(err.Error())
 	}
-	plain, err := v.DecryptString(cipherPayload)
+	plain, err := v.DecryptString(safeGoString(payload))
 	if err != nil {
-		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
-		return C.CString(string(errResp))
+		return marshalErrOnlyC(err.Error())
 	}
-	res, _ := json.Marshal(map[string]string{"plaintext": plain})
-	return C.CString(string(res))
+	return marshalJSONC(map[string]string{"plaintext": plain})
 }
 
 //export SentinelRegisterWARP
