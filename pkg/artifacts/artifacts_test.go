@@ -567,3 +567,44 @@ func TestBSDChecksumsAndArchLibLayout(t *testing.T) {
 		t.Fatalf("expected no duplicate unprefixed libsentinel-core%s created in arch layout", libExt)
 	}
 }
+
+func TestParseExpandedAssetsSHA256AndTagFallbacks(t *testing.T) {
+	hashHex := strings.Repeat("b", 64)
+	html := `<li class="Box-row">
+<a href="/SagerNet/sing-box/releases/download/v1.14.11/sing-box-1.14.11-linux-amd64.tar.gz">sing-box-1.14.11-linux-amd64.tar.gz</a>
+<clipboard-copy id="cb" aria-label="Copy to clipboard digest for sing-box-1.14.11-linux-amd64.tar.gz" value="sha256:` + hashHex + `"></clipboard-copy>
+</li>`
+	parsed := ParseExpandedAssetsSHA256(html)
+	if parsed["sing-box-1.14.11-linux-amd64.tar.gz"] != hashHex {
+		t.Fatalf("expected parsed digest %s, got %+v", hashHex, parsed)
+	}
+
+	InvalidateReleaseCache()
+	origAPI, origWeb := gitHubAPIBase, gitHubWebBase
+	defer func() {
+		gitHubAPIBase, gitHubWebBase = origAPI, origWeb
+		InvalidateReleaseCache()
+	}()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/SagerNet/sing-box/releases":
+			w.WriteHeader(http.StatusForbidden)
+		case "/SagerNet/sing-box/releases.atom":
+			_, _ = w.Write([]byte(`<feed><entry><title>sing-box v1.14.11</title><updated>2026-12-25T00:00:00Z</updated></entry></feed>`))
+		case "/repos/SagerNet/sing-box/releases/tags/v1.14.11":
+			w.WriteHeader(http.StatusForbidden)
+		case "/SagerNet/sing-box/releases/expanded_assets/v1.14.11":
+			_, _ = w.Write([]byte(html))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	gitHubAPIBase, gitHubWebBase = srv.URL, srv.URL
+
+	got := resolveReleaseAssetSHA256("sing-box", "v1.14.11", srv.URL+"/SagerNet/sing-box/releases/download/v1.14.11/sing-box-1.14.11-linux-amd64.tar.gz", "", "")
+	if got != hashHex {
+		t.Fatalf("expected expanded_assets SHA-256 fallback %s, got %q", hashHex, got)
+	}
+}

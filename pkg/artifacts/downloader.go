@@ -116,6 +116,17 @@ func fetchReleaseChecksums(client *http.Client, releaseBaseURL, tempDir string, 
 	return map[string]string{}
 }
 
+func matchAssetSHA256(assets []ReleaseAsset, wantAsset, dlURL string) string {
+	for _, a := range assets {
+		if (a.Name == wantAsset || a.DownloadURL == dlURL) && a.SHA256 != "" {
+			if norm := normalizeGitHubDigestSHA256(a.SHA256); norm != "" {
+				return norm
+			}
+		}
+	}
+	return ""
+}
+
 func resolveReleaseAssetSHA256(normTarget, tag, dlURL, proxyURL, explicitSHA string) string {
 	if norm := normalizeGitHubDigestSHA256(explicitSHA); norm != "" {
 		return norm
@@ -137,16 +148,15 @@ func resolveReleaseAssetSHA256(normTarget, tag, dlURL, proxyURL, explicitSHA str
 			if wantNormVer != "" && NormalizeVersion(r.Tag) != wantNormVer && r.Tag != tag {
 				continue
 			}
-			for _, a := range r.Assets {
-				if (a.Name == wantAsset || a.DownloadURL == dlURL) && a.SHA256 != "" {
-					if norm := normalizeGitHubDigestSHA256(a.SHA256); norm != "" {
-						return norm
-					}
-				}
+			if sha := matchAssetSHA256(r.Assets, wantAsset, dlURL); sha != "" {
+				return sha
 			}
 		}
 	}
-	return ""
+	if sha := matchAssetSHA256(fetchReleaseAssetsByTag(normTarget, tag, proxyURL), wantAsset, dlURL); sha != "" {
+		return sha
+	}
+	return fetchExpandedAssetsSHA256(normTarget, tag, wantAsset, proxyURL)
 }
 
 func verifyFileSHA256(filePath, wantHex, assetLabel string) error {
@@ -355,6 +365,7 @@ func DownloadCoreArtifact(req DownloadArtifactRequest) DownloadArtifactResult {
 
 	dlURL := strings.TrimSpace(req.DownloadURL)
 	version := strings.TrimSpace(req.Version)
+	resolvedSHA := strings.TrimSpace(req.SHA256)
 	if dlURL != "" {
 		ok, extracted := ValidateReleaseDownloadURL(norm, dlURL)
 		if !ok {
@@ -386,6 +397,10 @@ func DownloadCoreArtifact(req DownloadArtifactRequest) DownloadArtifactResult {
 		}
 		dlURL = chosen.DownloadURL
 		version = chosen.Tag
+		if resolvedSHA == "" {
+			wantAsset := filepath.Base(strings.SplitN(strings.TrimSpace(dlURL), "?", 2)[0])
+			resolvedSHA = matchAssetSHA256(chosen.Assets, wantAsset, dlURL)
+		}
 	}
 	if dlURL == "" {
 		return fail("release download URL is empty")
@@ -416,7 +431,7 @@ func DownloadCoreArtifact(req DownloadArtifactRequest) DownloadArtifactResult {
 			wantHySHA = hyChecksums[hyAsset]
 		}
 		if wantHySHA == "" {
-			wantHySHA = resolveReleaseAssetSHA256("hysteria2", version, dlURL, req.ProxyURL, req.SHA256)
+			wantHySHA = resolveReleaseAssetSHA256("hysteria2", version, dlURL, req.ProxyURL, resolvedSHA)
 		}
 		if err := verifyFileSHA256(tmpBin, wantHySHA, hyAsset); err != nil {
 			return fail(err.Error())
@@ -508,7 +523,7 @@ func DownloadCoreArtifact(req DownloadArtifactRequest) DownloadArtifactResult {
 			wantSHA = sbChecksums[sbAsset]
 		}
 		if wantSHA == "" {
-			wantSHA = resolveReleaseAssetSHA256(norm, version, dlURL, req.ProxyURL, req.SHA256)
+			wantSHA = resolveReleaseAssetSHA256(norm, version, dlURL, req.ProxyURL, resolvedSHA)
 		}
 		if err := verifyFileSHA256(archivePath, wantSHA, sbAsset); err != nil {
 			return fail(err.Error())

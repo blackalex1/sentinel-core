@@ -63,6 +63,7 @@ func handleArtifactsDownload() {
 	binDir := fs.String("bin-dir", "", "Target binary directory")
 	version := fs.String("version", "", "Release tag/version")
 	dlURL := fs.String("url", "", "Optional explicit archive download URL")
+	sha256Hex := fs.String("sha256", "", "Optional expected SHA-256 hex digest")
 	channel := fs.String("channel", "stable", "Release channel")
 	proxyURL := fs.String("proxy", "", "Optional proxy URL")
 	force := fs.Bool("force", false, "Force reinstall even if already present")
@@ -80,6 +81,7 @@ func handleArtifactsDownload() {
 			BinDir:      *binDir,
 			Version:     *version,
 			DownloadURL: *dlURL,
+			SHA256:      *sha256Hex,
 			Channel:     *channel,
 			ProxyURL:    *proxyURL,
 			Force:       *force,

@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -90,6 +92,181 @@ func normalizeGitHubDigestSHA256(digest string) string {
 		}
 	}
 	return strings.ToLower(trimmed)
+}
+
+var (
+	clipboardCopyTagRE = regexp.MustCompile(`(?is)<clipboard-copy\b[^>]*>`)
+	ariaLabelAttrRE    = regexp.MustCompile(`(?is)\baria-label\s*=\s*"([^"]+)"`)
+	digestValueAttrRE  = regexp.MustCompile(`(?is)\bvalue\s*=\s*"sha256:([0-9a-fA-F]{64})"`)
+	liBlockRE          = regexp.MustCompile(`(?is)<li\b[^>]*>(.*?)</li>`)
+	hrefAssetRE        = regexp.MustCompile(`(?is)href\s*=\s*"[^"]*?/releases/download/[^"/]+/([^"?#/]+)"`)
+	inlineDigestRE     = regexp.MustCompile(`(?i)\bsha256:([0-9a-fA-F]{64})\b`)
+)
+
+// ParseExpandedAssetsSHA256 extracts filename -> lowercase SHA-256 digests from GitHub expanded_assets HTML.
+func ParseExpandedAssetsSHA256(rawHTML string) map[string]string {
+	out := make(map[string]string)
+	if strings.TrimSpace(rawHTML) == "" {
+		return out
+	}
+	for _, tag := range clipboardCopyTagRE.FindAllString(rawHTML, -1) {
+		valM := digestValueAttrRE.FindStringSubmatch(tag)
+		ariaM := ariaLabelAttrRE.FindStringSubmatch(tag)
+		if len(valM) < 2 || len(ariaM) < 2 {
+			continue
+		}
+		fields := strings.Fields(strings.TrimSpace(ariaM[1]))
+		if len(fields) == 0 {
+			continue
+		}
+		fname := filepath.Base(strings.TrimSpace(fields[len(fields)-1]))
+		if fname != "" {
+			out[fname] = strings.ToLower(valM[1])
+		}
+	}
+	for _, blk := range liBlockRE.FindAllStringSubmatch(rawHTML, -1) {
+		if len(blk) < 2 {
+			continue
+		}
+		hrefM := hrefAssetRE.FindStringSubmatch(blk[1])
+		digM := inlineDigestRE.FindStringSubmatch(blk[1])
+		if len(hrefM) >= 2 && len(digM) >= 2 {
+			fname := filepath.Base(strings.TrimSpace(hrefM[1]))
+			if fname != "" {
+				if _, exists := out[fname]; !exists {
+					out[fname] = strings.ToLower(digM[1])
+				}
+			}
+		}
+	}
+	return out
+}
+
+func expandAPIMirrorURLs(rawURL string) []string {
+	u := strings.TrimSpace(rawURL)
+	if u == "" {
+		return nil
+	}
+	if !strings.HasPrefix(u, "https://api.github.com/") {
+		return []string{u}
+	}
+	out := []string{u}
+	for _, m := range DefaultMirrors {
+		if m != "" {
+			out = append(out, m+u)
+		}
+	}
+	return out
+}
+
+func doHTTPGetBytes(client *http.Client, candidateURLs []string, acceptHeader string, maxBytes int64) ([]byte, bool) {
+	for _, rawURL := range candidateURLs {
+		req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+		if err != nil {
+			continue
+		}
+		req.Header.Set("User-Agent", defaultUserAgent)
+		if acceptHeader != "" {
+			req.Header.Set("Accept", acceptHeader)
+		}
+		resp, err := client.Do(req)
+		if err != nil || resp == nil {
+			if resp != nil && resp.Body != nil {
+				_ = resp.Body.Close()
+			}
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
+			continue
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBytes))
+		_ = resp.Body.Close()
+		if readErr == nil && len(body) > 0 {
+			return body, true
+		}
+	}
+	return nil, false
+}
+
+func decodeGHReleaseAssets(rawAssets []ghAssetJSON) []ReleaseAsset {
+	releaseAssets := make([]ReleaseAsset, 0, len(rawAssets))
+	for _, a := range rawAssets {
+		if strings.TrimSpace(a.Name) == "" || strings.TrimSpace(a.BrowserDownloadURL) == "" {
+			continue
+		}
+		releaseAssets = append(releaseAssets, ReleaseAsset{
+			Name:        a.Name,
+			DownloadURL: a.BrowserDownloadURL,
+			Size:        a.Size,
+			ABI:         mapAssetABI(a.Name),
+			SHA256:      normalizeGitHubDigestSHA256(a.Digest),
+		})
+	}
+	return releaseAssets
+}
+
+func candidateTagsForLookup(normTarget, rawTag string) []string {
+	t := strings.TrimSpace(rawTag)
+	if t == "" {
+		return nil
+	}
+	clean := strings.TrimPrefix(strings.TrimPrefix(t, "app/"), "v")
+	seen := make(map[string]bool)
+	var out []string
+	add := func(cand string) {
+		if cand != "" && !seen[cand] {
+			seen[cand] = true
+			out = append(out, cand)
+		}
+	}
+	add(t)
+	if normTarget == "hysteria2" && !strings.HasPrefix(t, "app/") {
+		add("app/v" + clean)
+	}
+	add("v" + clean)
+	add(clean)
+	return out
+}
+
+func fetchReleaseAssetsByTag(normTarget, tag, proxyURL string) []ReleaseAsset {
+	meta, ok := targetRepos[normTarget]
+	if !ok {
+		return nil
+	}
+	client := newHTTPClient(proxyURL, 8*time.Second)
+	for _, candTag := range candidateTagsForLookup(normTarget, tag) {
+		apiURL := fmt.Sprintf("%s/repos/%s/%s/releases/tags/%s", strings.TrimRight(gitHubAPIBase, "/"), meta.Owner, meta.Repo, candTag)
+		body, got := doHTTPGetBytes(client, expandAPIMirrorURLs(apiURL), "application/vnd.github.v3+json", 2*1024*1024)
+		if !got {
+			continue
+		}
+		var rel ghReleaseJSON
+		if json.Unmarshal(body, &rel) == nil && len(rel.Assets) > 0 {
+			return decodeGHReleaseAssets(rel.Assets)
+		}
+	}
+	return nil
+}
+
+func fetchExpandedAssetsSHA256(normTarget, tag, wantAsset, proxyURL string) string {
+	meta, ok := targetRepos[normTarget]
+	if !ok || strings.TrimSpace(wantAsset) == "" {
+		return ""
+	}
+	client := newHTTPClient(proxyURL, 8*time.Second)
+	for _, candTag := range candidateTagsForLookup(normTarget, tag) {
+		expURL := fmt.Sprintf("%s/%s/%s/releases/expanded_assets/%s", strings.TrimRight(gitHubWebBase, "/"), meta.Owner, meta.Repo, candTag)
+		body, got := doHTTPGetBytes(client, expandMirrorURLs(expURL), "text/html", 2*1024*1024)
+		if !got {
+			continue
+		}
+		digests := ParseExpandedAssetsSHA256(string(body))
+		if sha := digests[wantAsset]; sha != "" {
+			return sha
+		}
+	}
+	return ""
 }
 
 type ghReleaseJSON struct {
@@ -364,60 +541,39 @@ func fetchAllTargetReleases(normTarget, proxyURL string, force bool) ([]ReleaseE
 	var entries []ReleaseEntry
 	fetchOK := false
 
-	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
-	if err == nil {
-		req.Header.Set("User-Agent", defaultUserAgent)
-		req.Header.Set("Accept", "application/vnd.github.v3+json")
-		if resp, err := client.Do(req); err == nil {
-			defer func() { _ = resp.Body.Close() }()
-			if resp.StatusCode == http.StatusOK {
-				var rawList []ghReleaseJSON
-				if json.NewDecoder(io.LimitReader(resp.Body, 4*1024*1024)).Decode(&rawList) == nil {
-					fetchOK = true
-					for _, r := range rawList {
-						if r.Draft || strings.TrimSpace(r.TagName) == "" {
-							continue
-						}
-						tag := strings.TrimPrefix(r.TagName, "app/")
-						isPre := IsPrereleaseTag(tag, r.Prerelease)
-						dl := selectAssetDownloadURL(normTarget, r.TagName, r.Assets)
-						name := strings.TrimSpace(r.Name)
-						if name == "" {
-							name = tag
-						}
-						releaseAssets := make([]ReleaseAsset, 0, len(r.Assets))
-						for _, a := range r.Assets {
-							if strings.TrimSpace(a.Name) == "" || strings.TrimSpace(a.BrowserDownloadURL) == "" {
-								continue
-							}
-							releaseAssets = append(releaseAssets, ReleaseAsset{
-								Name:        a.Name,
-								DownloadURL: a.BrowserDownloadURL,
-								Size:        a.Size,
-								ABI:         mapAssetABI(a.Name),
-								SHA256:      normalizeGitHubDigestSHA256(a.Digest),
-							})
-						}
-						entries = append(entries, ReleaseEntry{
-							Tag:          tag,
-							Name:         name,
-							DownloadURL:  dl,
-							Prerelease:   isPre,
-							IsPrerelease: isPre,
-							PublishedAt:  r.PublishedAt,
-							Body:         r.Body,
-							HTMLURL:      r.HTMLURL,
-							Assets:       releaseAssets,
-						})
-					}
-					sort.SliceStable(entries, func(i, j int) bool {
-						if c := CompareVersions(entries[i].Tag, entries[j].Tag); c != 0 {
-							return c > 0
-						}
-						return entries[i].PublishedAt > entries[j].PublishedAt
-					})
+	if body, ok := doHTTPGetBytes(client, expandAPIMirrorURLs(apiURL), "application/vnd.github.v3+json", 4*1024*1024); ok {
+		var rawList []ghReleaseJSON
+		if json.Unmarshal(body, &rawList) == nil {
+			fetchOK = true
+			for _, r := range rawList {
+				if r.Draft || strings.TrimSpace(r.TagName) == "" {
+					continue
 				}
+				tag := strings.TrimPrefix(r.TagName, "app/")
+				isPre := IsPrereleaseTag(tag, r.Prerelease)
+				dl := selectAssetDownloadURL(normTarget, r.TagName, r.Assets)
+				name := strings.TrimSpace(r.Name)
+				if name == "" {
+					name = tag
+				}
+				entries = append(entries, ReleaseEntry{
+					Tag:          tag,
+					Name:         name,
+					DownloadURL:  dl,
+					Prerelease:   isPre,
+					IsPrerelease: isPre,
+					PublishedAt:  r.PublishedAt,
+					Body:         r.Body,
+					HTMLURL:      r.HTMLURL,
+					Assets:       decodeGHReleaseAssets(r.Assets),
+				})
 			}
+			sort.SliceStable(entries, func(i, j int) bool {
+				if c := CompareVersions(entries[i].Tag, entries[j].Tag); c != 0 {
+					return c > 0
+				}
+				return entries[i].PublishedAt > entries[j].PublishedAt
+			})
 		}
 	}
 
