@@ -157,3 +157,20 @@ func TestPingHostPort_IPv6(t *testing.T) {
 	}
 }
 
+func TestPingHostPort_ReturnsLocalPort(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to listen: %v", err)
+	}
+	defer listener.Close()
+
+	addr := listener.Addr().(*net.TCPAddr)
+	res := PingHostPort("127.0.0.1", addr.Port, 1*time.Second)
+	if !res.Success {
+		t.Fatalf("expected ping to succeed, got error: %s", res.Error)
+	}
+	if res.LocalPort <= 0 || res.LocalPort > 65535 {
+		t.Fatalf("expected valid LocalPort > 0, got %d", res.LocalPort)
+	}
+}
+
