@@ -76,6 +76,7 @@ type RouterThreatDetector struct {
 	burstLimit3m     int                                 // default 15 connections / 3 min to single target
 	targetBruteLimit int                                 // default 5 connections in window to the same target IP
 	sensitivePorts   map[int]bool                        // dynamic set of sensitive ports
+	gatewayIPs       map[string]bool                     // configurable router/gateway IPs
 }
 
 func getEnvInt(key string, def int) int {
@@ -124,6 +125,7 @@ func GetDefaultRouterThreatDetector() *RouterThreatDetector {
 			burstLimit3m:     getEnvInt("ROUTER_BURST_LIMIT_3M", 15),
 			targetBruteLimit: getEnvInt("ROUTER_MAX_ATTEMPTS_PER_TARGET", getEnvInt("ROUTER_BURST_LIMIT_TARGET", 5)),
 			sensitivePorts:   getEnvSensitivePorts("ROUTER_SENSITIVE_PORTS", defaultSensitivePorts),
+			gatewayIPs:       map[string]bool{"192.168.1.1": true, "127.0.0.1": true, "::1": true},
 		}
 	})
 	return defaultDetector
@@ -176,6 +178,27 @@ func (d *RouterThreatDetector) SetSensitivePorts(ports []int) {
 	}
 }
 
+// SetGatewayIPs replaces the set of gateway IP addresses recognized as router targets.
+func (d *RouterThreatDetector) SetGatewayIPs(ips []string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	next := map[string]bool{"127.0.0.1": true, "::1": true}
+	for _, raw := range ips {
+		ip := strings.TrimSpace(raw)
+		if ip != "" {
+			next[ip] = true
+		}
+	}
+	d.gatewayIPs = next
+}
+
+func (d *RouterThreatDetector) isGatewayIP(host string) bool {
+	if len(d.gatewayIPs) > 0 {
+		return d.gatewayIPs[host]
+	}
+	return host == "192.168.1.1" || host == "127.0.0.1" || host == "::1"
+}
+
 // IsSensitivePort checks whether a port is classified as sensitive.
 func (d *RouterThreatDetector) IsSensitivePort(port int) bool {
 	d.mu.Lock()
@@ -193,6 +216,9 @@ type RouterEvent struct {
 	Proto         string `json:"proto"`
 	SrcPort       int    `json:"src_port"`
 	DstPort       int    `json:"dst_port"`
+	Action        string `json:"action,omitempty"`
+	Direction     string `json:"direction,omitempty"`
+	Interface     string `json:"interface,omitempty"`
 	IsThreat      bool   `json:"is_threat"`
 	ShouldAutoBan bool   `json:"should_autoban"`
 	ThreatType    string `json:"threat_type,omitempty"` // "exploit_port", "horizontal_scan", "vertical_bruteforce", "gateway_attack", ""
@@ -212,16 +238,15 @@ func (d *RouterThreatDetector) Evaluate(ev *RouterEvent) {
 	// Fast-Path: 99.9% of traffic is normal (ports 80, 443, 53, etc.) and not directed to local gateway
 	desc, isExploit := dangerousExploitPorts[ev.DstPort]
 	isSensitive := d.IsSensitivePort(ev.DstPort)
-	isGatewayTarget := (ev.DstHost == "192.168.1.1" || ev.DstHost == "127.0.0.1" || strings.HasPrefix(ev.DstHost, "192.168.")) && (isSensitive || isExploit)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	isGatewayTarget := (d.isGatewayIP(ev.DstHost) || strings.HasPrefix(ev.DstHost, "192.168.")) && (isSensitive || isExploit)
 
 	if !isExploit && !isSensitive && !isGatewayTarget {
 		ev.IsThreat = false
 		ev.ShouldAutoBan = false
 		return
 	}
-
-	d.mu.Lock()
-	defer d.mu.Unlock()
 
 	now := time.Now()
 	// Record event
@@ -286,7 +311,7 @@ func (d *RouterThreatDetector) Evaluate(ev *RouterEvent) {
 	if isGatewayTarget {
 		gatewayCount := 0
 		for _, rec := range history {
-			if (rec.DstHost == "192.168.1.1" || rec.DstHost == "127.0.0.1") && (d.sensitivePorts[rec.DstPort] || defaultSensitivePorts[rec.DstPort] || dangerousExploitPorts[rec.DstPort] != "") {
+			if d.isGatewayIP(rec.DstHost) && (d.sensitivePorts[rec.DstPort] || defaultSensitivePorts[rec.DstPort] || dangerousExploitPorts[rec.DstPort] != "") {
 				gatewayCount++
 			}
 		}

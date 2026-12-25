@@ -204,6 +204,12 @@ func SentinelParseRouterIptablesLine(line *C.char) *C.char {
 	return marshalOptionalJSONC(ev, ev == nil)
 }
 
+//export SentinelParseRouterFilterlogLine
+func SentinelParseRouterFilterlogLine(line *C.char) *C.char {
+	ev := netfilter.ParseRouterFilterlogLine(safeGoString(line))
+	return marshalOptionalJSONC(ev, ev == nil)
+}
+
 //export SentinelStartSecurityPipeline
 func SentinelStartSecurityPipeline(configJSON *C.char) *C.char {
 	cfg := ingest.DefaultPipelineConfig()
@@ -247,6 +253,8 @@ func SentinelProcessTrafficLine(source *C.char, line *C.char) *C.char {
 		ev = pipeline.ProcessRouterConntrackLine(goLine)
 	case "router_syslog":
 		ev = pipeline.ProcessRouterIptablesLine(goLine)
+	case "router_filterlog":
+		ev = pipeline.ProcessRouterFilterlogLine(goLine)
 	case "auth_ssh":
 		ev = pipeline.ProcessAuthLogLine(goLine)
 	default:
@@ -266,12 +274,13 @@ func SentinelConfigureRouterThreatDetector(configJSON *C.char) *C.char {
 	}
 
 	cfg, errPtr := unmarshalReqC[struct {
-		ScanLimit        int   `json:"scan_limit"`
-		BurstLimit1m     int   `json:"burst_limit_1m"`
-		BurstLimit3m     int   `json:"burst_limit_3m"`
-		TargetBruteLimit int   `json:"target_brute_limit"`
-		WindowMinutes    int   `json:"window_minutes"`
-		SensitivePorts   []int `json:"sensitive_ports"`
+		ScanLimit        int      `json:"scan_limit"`
+		BurstLimit1m     int      `json:"burst_limit_1m"`
+		BurstLimit3m     int      `json:"burst_limit_3m"`
+		TargetBruteLimit int      `json:"target_brute_limit"`
+		WindowMinutes    int      `json:"window_minutes"`
+		SensitivePorts   []int    `json:"sensitive_ports"`
+		GatewayIPs       []string `json:"gateway_ips"`
 	}](configJSON)
 	if errPtr != nil {
 		return errPtr
@@ -286,6 +295,9 @@ func SentinelConfigureRouterThreatDetector(configJSON *C.char) *C.char {
 	d.Configure(cfg.ScanLimit, cfg.BurstLimit1m, cfg.BurstLimit3m, cfg.TargetBruteLimit, win, cfg.SensitivePorts)
 	if len(cfg.SensitivePorts) > 0 {
 		d.SetSensitivePorts(cfg.SensitivePorts)
+	}
+	if len(cfg.GatewayIPs) > 0 {
+		d.SetGatewayIPs(cfg.GatewayIPs)
 	}
 	return marshalSuccessC()
 }

@@ -266,6 +266,11 @@ func (p *SecurityPipeline) ProcessRouterIptablesLine(line string) *SecurityEvent
 	return p.processRouterThreatLine(line, "ROUTER-IPS:", "ript", "router_syslog", netfilter.ParseRouterIptablesLine)
 }
 
+// ProcessRouterFilterlogLine ingests an OPNsense/FreeBSD filterlog CSV line.
+func (p *SecurityPipeline) ProcessRouterFilterlogLine(line string) *SecurityEvent {
+	return p.processRouterThreatLine(line, ",", "rofn", "router_filterlog", netfilter.ParseRouterFilterlogLine)
+}
+
 // ProcessAuthLogLine ingests an SSH auth.log line for stateful session tracking & event emission.
 func (p *SecurityPipeline) ProcessAuthLogLine(line string) *SecurityEvent {
 	authEv, accepted := ssh.GetDefaultSSHMonitor().ProcessScopedLineDetailed("local", line)
