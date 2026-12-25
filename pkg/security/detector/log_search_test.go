@@ -334,3 +334,72 @@ func TestCascadedThreeServerRoutingAndAttribution_IPv4_to_IPv6(t *testing.T) {
 		t.Errorf("expected empty email for port 22 on good host, got %q", innocentCheck)
 	}
 }
+
+func TestDomainFallbackResolutionForFakeIPAndRemoteDNS(t *testing.T) {
+	origLookup := lookupDomainIPs
+	defer func() {
+		lookupDomainIPs = origLookup
+		resetDomainDNSCache()
+	}()
+
+	resetDomainDNSCache()
+	lookupDomainIPs = func(host string) []string {
+		switch strings.ToLower(host) {
+		case "target-ssh.example.test":
+			return []string{"203.0.113.50", "2001:db8:bad::50"}
+		case "safe-web.example.test":
+			return []string{"198.51.100.80"}
+		default:
+			return nil
+		}
+	}
+
+	nowStr := time.Now().Format("2006/01/02 15:04:05")
+	nowUTC := time.Now().UTC().Format("+0000 2006-01-02 15:04:05")
+	nowISO := time.Now().UTC().Format(time.RFC3339)
+
+	// 1. Xray domain line resolved via Fake-IP/remote DNS fallback
+	xrayLines := []string{
+		fmt.Sprintf("%s [info] [10.0.0.10]:40120 accepted tcp:safe-web.example.test:22 [vless-in >> direct] email: innocent@vpn", nowStr),
+		fmt.Sprintf("%s [info] [192.168.3.2]:51234 accepted tcp:target-ssh.example.test:22 [mihomo-in >> direct] email: phone_client@vpn", nowStr),
+	}
+	email, ip, tag := FindEmailAndIPInXrayLog(xrayLines, "", "203.0.113.50", 22, 60)
+	if email != "phone_client@vpn" || ip != "192.168.3.2" || !strings.Contains(tag, "mihomo-in") {
+		t.Fatalf("expected (phone_client@vpn, 192.168.3.2, mihomo-in), got (%q, %q, %q)", email, ip, tag)
+	}
+
+	// Non-matching destination IP must not blame domain user on same port
+	negEmail, _, _ := FindEmailAndIPInXrayLog(xrayLines, "", "203.0.113.99", 22, 60)
+	if negEmail != "" {
+		t.Fatalf("expected empty email for unresolved IP 203.0.113.99, got %q", negEmail)
+	}
+
+	// 2. Exact IP match still takes priority over domain candidate
+	xrayWithExact := append(xrayLines,
+		fmt.Sprintf("%s [info] [192.168.3.99]:44000 accepted tcp:203.0.113.50:22 [direct-in >> direct] email: exact_ip@vpn", nowStr),
+	)
+	exactEmail, exactIP, _ := FindEmailAndIPInXrayLog(xrayWithExact, "", "203.0.113.50", 22, 60)
+	if exactEmail != "exact_ip@vpn" || exactIP != "192.168.3.99" {
+		t.Fatalf("expected exact IP priority (exact_ip@vpn, 192.168.3.99), got (%q, %q)", exactEmail, exactIP)
+	}
+
+	// 3. Sing-box two-line domain attribution with IPv6 target
+	sbLines := []string{
+		fmt.Sprintf("%s INFO [777111222 10ms] inbound/vless[vless-mihomo]: inbound connection from 192.168.3.2:55110", nowUTC),
+		fmt.Sprintf("%s INFO [777111222 12ms] inbound/vless[vless-mihomo]: [alex_phone] inbound connection to target-ssh.example.test:22", nowUTC),
+	}
+	sbEmail, sbIP, sbTag := FindEmailAndIPInXrayLog(sbLines, "", "2001:db8:bad::50", 22, 60)
+	if sbEmail != "alex_phone" || sbIP != "192.168.3.2" || sbTag != "vless-mihomo" {
+		t.Fatalf("expected sing-box two-line domain match (alex_phone, 192.168.3.2, vless-mihomo), got (%q, %q, %q)", sbEmail, sbIP, sbTag)
+	}
+
+	// 4. Hysteria JSON + text domain attribution
+	hyLines := []string{
+		fmt.Sprintf(`{"time":"%s","id":"other@vpn","reqAddr":"safe-web.example.test:22","addr":"10.0.0.5:1234"}`, nowISO),
+		fmt.Sprintf(`{"time":"%s","id":"hy_culprit@vpn","reqAddr":"target-ssh.example.test:22","addr":"192.168.3.2:55110"}`, nowISO),
+	}
+	hyEmail := FindEmailInHysteriaLog(hyLines, "203.0.113.50", 22, 60)
+	if hyEmail != "hy_culprit@vpn" {
+		t.Fatalf("expected hysteria domain match hy_culprit@vpn, got %q", hyEmail)
+	}
+}

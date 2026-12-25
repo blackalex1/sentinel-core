@@ -1,15 +1,117 @@
 package detector
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/blackalex1/sentinel-core/pkg/common"
 )
+
+type dnsCacheEntry struct {
+	ips       map[string]bool
+	expiresAt time.Time
+}
+
+var (
+	domainDNSCacheMu             sync.RWMutex
+	domainDNSCache               = make(map[string]dnsCacheEntry)
+	domainDNSCacheTTL            = 5 * time.Minute
+	maxDomainCandidatesPerSearch = 16
+	// lookupDomainIPs resolves a hostname to IP strings; tests may override it.
+	lookupDomainIPs = func(host string) []string {
+		ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
+		defer cancel()
+		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil || len(addrs) == 0 {
+			return nil
+		}
+		out := make([]string, 0, len(addrs))
+		for _, a := range addrs {
+			if a.IP != nil {
+				out = append(out, a.IP.String())
+			}
+		}
+		return out
+	}
+)
+
+func normalizeIPLiteral(raw string) string {
+	trimmed := strings.TrimSpace(strings.Trim(raw, "[]"))
+	if ip := net.ParseIP(trimmed); ip != nil {
+		return ip.String()
+	}
+	return ""
+}
+
+func hostsMatchIP(host, cleanDstIP string) bool {
+	trimmedHost := strings.Trim(strings.TrimSpace(host), "[]")
+	if trimmedHost == cleanDstIP {
+		return true
+	}
+	normHost := normalizeIPLiteral(trimmedHost)
+	normTarget := normalizeIPLiteral(cleanDstIP)
+	return normHost != "" && normTarget != "" && normHost == normTarget
+}
+
+func isDomainHost(host string) bool {
+	trimmed := strings.Trim(strings.TrimSpace(host), "[]")
+	if trimmed == "" || net.ParseIP(trimmed) != nil {
+		return false
+	}
+	return !strings.ContainsAny(trimmed, " \t/\\:")
+}
+
+func domainResolvesToIP(host, cleanTargetIP string) bool {
+	normTarget := normalizeIPLiteral(cleanTargetIP)
+	if normTarget == "" {
+		return false
+	}
+	key := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+	if key == "" {
+		return false
+	}
+
+	now := time.Now()
+	domainDNSCacheMu.RLock()
+	entry, ok := domainDNSCache[key]
+	domainDNSCacheMu.RUnlock()
+	if ok && now.Before(entry.expiresAt) {
+		return entry.ips[normTarget]
+	}
+
+	resolved := lookupDomainIPs(key)
+	ipSet := make(map[string]bool, len(resolved))
+	for _, r := range resolved {
+		if norm := normalizeIPLiteral(r); norm != "" {
+			ipSet[norm] = true
+		}
+	}
+
+	ttl := domainDNSCacheTTL
+	if len(ipSet) == 0 {
+		ttl = 15 * time.Second
+	}
+	domainDNSCacheMu.Lock()
+	if len(domainDNSCache) > 1024 {
+		domainDNSCache = make(map[string]dnsCacheEntry)
+	}
+	domainDNSCache[key] = dnsCacheEntry{ips: ipSet, expiresAt: now.Add(ttl)}
+	domainDNSCacheMu.Unlock()
+
+	return ipSet[normTarget]
+}
+
+func resetDomainDNSCache() {
+	domainDNSCacheMu.Lock()
+	domainDNSCache = make(map[string]dnsCacheEntry)
+	domainDNSCacheMu.Unlock()
+}
 
 var (
 	// xrayTimeRegex optionally captures a leading +HHMM timezone offset (sing-box format: "+0300 2026-08-31 14:10:09").
@@ -295,6 +397,12 @@ func FindEmailInHysteriaLog(lines []string, dstIP string, dstPort int, maxAgeSec
 		return "", 0
 	}
 
+	type domainCandidate struct {
+		host  string
+		email string
+	}
+	var domainCandidates []domainCandidate
+
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := lines[i]
 		t := ParseHysteriaTimestamp(line)
@@ -314,7 +422,12 @@ func FindEmailInHysteriaLog(lines []string, dstIP string, dstPort int, maxAgeSec
 		if dstIP != "" {
 			cleanDstIP := strings.Trim(dstIP, "[]")
 			if destHost != "" {
-				if strings.Trim(destHost, "[]") != cleanDstIP {
+				if !hostsMatchIP(destHost, cleanDstIP) {
+					if isDomainHost(destHost) {
+						if email := extractEmail(line); email != "" {
+							domainCandidates = append(domainCandidates, domainCandidate{host: destHost, email: email})
+						}
+					}
 					continue
 				}
 			} else if !containsIPToken(line, cleanDstIP) {
@@ -324,6 +437,23 @@ func FindEmailInHysteriaLog(lines []string, dstIP string, dstPort int, maxAgeSec
 
 		if email := extractEmail(line); email != "" {
 			return email
+		}
+	}
+
+	if dstIP != "" && len(domainCandidates) > 0 {
+		cleanDstIP := strings.Trim(dstIP, "[]")
+		checkedDomains := make(map[string]bool)
+		for _, cand := range domainCandidates {
+			key := strings.ToLower(strings.TrimSpace(cand.host))
+			if !checkedDomains[key] {
+				if len(checkedDomains) >= maxDomainCandidatesPerSearch {
+					continue
+				}
+				checkedDomains[key] = true
+			}
+			if domainResolvesToIP(cand.host, cleanDstIP) {
+				return cand.email
+			}
 		}
 	}
 
@@ -443,6 +573,9 @@ func FindEmailAndIPInXrayLog(lines []string, clientIP, dstIP string, dstPort int
 				return strings.Trim(parts[0], "[] \t")
 			}
 		}
+		if m := hyDestHostRegex.FindStringSubmatch(line); len(m) >= 3 {
+			return strings.Trim(m[1], "[]")
+		}
 		return ""
 	}
 
@@ -453,6 +586,29 @@ func FindEmailAndIPInXrayLog(lines []string, clientIP, dstIP string, dstPort int
 			connIDToIP[m[1]] = m[2]
 		}
 	}
+
+	resolveMatch := func(line string) (string, string, string) {
+		e, p, tag := extractInfo(line)
+		if e == "" {
+			return "", "", ""
+		}
+		if p == "" || p == clientIP {
+			if m := sbConnIDLineRegex.FindStringSubmatch(line); len(m) >= 2 {
+				if cachedIP, ok := connIDToIP[m[1]]; ok {
+					p = cachedIP
+				}
+			}
+		}
+		return e, p, tag
+	}
+
+	type xrayDomainCandidate struct {
+		host  string
+		email string
+		ip    string
+		tag   string
+	}
+	var domainCandidates []xrayDomainCandidate
 
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := lines[i]
@@ -465,20 +621,7 @@ func FindEmailAndIPInXrayLog(lines []string, clientIP, dstIP string, dstPort int
 			continue
 		}
 
-		// Verify dstIP strictly if specified
-		if dstIP != "" {
-			destHost := extractDestHost(line)
-			cleanDstIP := strings.Trim(dstIP, "[]")
-			if destHost != "" {
-				if strings.Trim(destHost, "[]") != cleanDstIP {
-					continue
-				}
-			} else if !containsIPToken(line, cleanDstIP) {
-				continue
-			}
-		}
-
-		// Verify clientIP if specified
+		// Verify clientIP early so domain candidates also respect clientIP filters.
 		if clientIP != "" {
 			matchClient := containsIPToken(line, strings.Trim(clientIP, "[]"))
 			if !matchClient {
@@ -493,17 +636,48 @@ func FindEmailAndIPInXrayLog(lines []string, clientIP, dstIP string, dstPort int
 			}
 		}
 
-		e, p, tag := extractInfo(line)
-		if e != "" {
-			// If IP not found in this line, fill from connID cache.
-			if p == "" || p == clientIP {
-				if m := sbConnIDLineRegex.FindStringSubmatch(line); len(m) >= 2 {
-					if cachedIP, ok := connIDToIP[m[1]]; ok {
-						p = cachedIP
+		// Verify dstIP strictly if specified; collect recent domain entries as fallback.
+		if dstIP != "" {
+			destHost := extractDestHost(line)
+			cleanDstIP := strings.Trim(dstIP, "[]")
+			if destHost != "" {
+				if !hostsMatchIP(destHost, cleanDstIP) {
+					if isDomainHost(destHost) {
+						if e, p, tag := resolveMatch(line); e != "" {
+							domainCandidates = append(domainCandidates, xrayDomainCandidate{
+								host:  destHost,
+								email: e,
+								ip:    p,
+								tag:   tag,
+							})
+						}
 					}
+					continue
 				}
+			} else if !containsIPToken(line, cleanDstIP) {
+				continue
 			}
+		}
+
+		if e, p, tag := resolveMatch(line); e != "" {
 			return e, p, tag
+		}
+	}
+
+	if dstIP != "" && len(domainCandidates) > 0 {
+		cleanDstIP := strings.Trim(dstIP, "[]")
+		checkedDomains := make(map[string]bool)
+		for _, cand := range domainCandidates {
+			key := strings.ToLower(strings.TrimSpace(cand.host))
+			if !checkedDomains[key] {
+				if len(checkedDomains) >= maxDomainCandidatesPerSearch {
+					continue
+				}
+				checkedDomains[key] = true
+			}
+			if domainResolvesToIP(cand.host, cleanDstIP) {
+				return cand.email, cand.ip, cand.tag
+			}
 		}
 	}
 
