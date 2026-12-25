@@ -10,7 +10,7 @@ import (
 	"github.com/blackalex1/sentinel-core/pkg/adapter"
 )
 
-var Version = "0.0.31"
+var Version = "0.0.32-beta"
 
 func safeGoString(s *C.char) string {
 	if s == nil {

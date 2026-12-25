@@ -12,7 +12,7 @@ import (
 var exitFunc = os.Exit
 
 // Version can be set at compile time via -ldflags="-X main.Version=1.0.0"
-var Version = "0.0.31"
+var Version = "0.0.32-beta"
 
 func applyGlobalCLILocaleFlags(args []string) []string {
 	if len(args) <= 1 {
