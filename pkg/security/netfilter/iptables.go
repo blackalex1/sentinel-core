@@ -40,21 +40,26 @@ func IsPrivateIP(ipStr string) bool {
 
 // IsIgnoredBroadcastOrMulticast checks if an IP is a broadcast, multicast, or invalid destination.
 func IsIgnoredBroadcastOrMulticast(ipStr string) bool {
-	if ipStr == "255.255.255.255" || ipStr == "0.0.0.0" {
+	trimmed := strings.TrimSpace(strings.Trim(ipStr, "[]"))
+	if trimmed == "255.255.255.255" || trimmed == "0.0.0.0" || trimmed == "::" {
 		return true
 	}
 
-	parsedIP := net.ParseIP(ipStr)
+	parsedIP := net.ParseIP(trimmed)
 	if parsedIP == nil {
 		return false
 	}
 
-	if parsedIP.IsMulticast() {
+	if parsedIP.IsUnspecified() || parsedIP.IsMulticast() || parsedIP.IsLinkLocalMulticast() {
 		return true
 	}
 
 	if v4 := parsedIP.To4(); v4 != nil {
 		if v4[0] >= 224 && v4[0] <= 239 {
+			return true
+		}
+		// Ignore IPv4 subnet directed broadcasts on private/link-local LANs (e.g. 192.168.1.255)
+		if v4[3] == 255 && IsPrivateIP(trimmed) {
 			return true
 		}
 	}

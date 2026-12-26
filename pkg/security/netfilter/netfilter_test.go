@@ -266,6 +266,29 @@ func TestRouterThreatDetector_Behavioral(t *testing.T) {
 	if evHTTPS.IsThreat || evHTTPS.ShouldAutoBan {
 		t.Errorf("expected normal HTTPS (443) to never be a threat, got isThreat=%v, autoban=%v", evHTTPS.IsThreat, evHTTPS.ShouldAutoBan)
 	}
+
+	// 6. NetBIOS UDP 137/138 (broadcast and LAN unicast) must NOT trigger alerts or autoban by default
+	netbiosSrc := "192.168.1.100"
+	for i := 0; i < 5; i++ {
+		for _, dst := range []string{"192.168.1.255", "255.255.255.255", "192.168.10.1"} {
+			for _, port := range []int{137, 138} {
+				evNB := &RouterEvent{SrcIP: netbiosSrc, DstHost: dst, DstPort: port, Proto: "UDP"}
+				detector.Evaluate(evNB)
+				if evNB.IsThreat || evNB.ShouldAutoBan {
+					t.Errorf("expected NetBIOS %d/UDP to %s not to trigger threat/autoban, got %+v", port, dst, evNB)
+				}
+			}
+		}
+	}
+
+	// 7. Subnet/limited broadcast destination must never trigger threat even on sensitive ports
+	for i := 0; i < 5; i++ {
+		evBcast := &RouterEvent{SrcIP: netbiosSrc, DstHost: "192.168.1.255", DstPort: 22, Proto: "UDP"}
+		detector.Evaluate(evBcast)
+		if evBcast.IsThreat || evBcast.ShouldAutoBan {
+			t.Errorf("expected broadcast destination 192.168.1.255 to be ignored, got %+v", evBcast)
+		}
+	}
 }
 
 func TestRouterThreatDetector_ConfigurableAndPerTargetLimit(t *testing.T) {

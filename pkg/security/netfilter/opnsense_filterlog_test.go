@@ -44,6 +44,18 @@ func TestParseRouterFilterlogLine_IPv4_IPv6(t *testing.T) {
 	if v6Ev.SrcIP != "2001:db8::50" || v6Ev.DstHost != "2001:db8::120" || v6Ev.DstPort != 445 || v6Ev.Action != "block" || !v6Ev.IsThreat {
 		t.Fatalf("unexpected IPv6 parsed event: %+v", v6Ev)
 	}
+
+	// 5. OPNsense filterlog UDP 137 NetBIOS to broadcast (192.168.1.255) and LAN/gateway (192.168.10.1) is NOT a threat/autoban
+	for _, dst := range []string{"192.168.1.255", "192.168.10.1"} {
+		nbLine := `<134>1 2026-12-27T02:10:30+03:00 gw.local filterlog 12345 - - 82,,,1000000103,igb1,match,pass,in,4,0x0,,64,12345,0,none,17,udp,78,192.168.1.100,` + dst + `,137,137,58`
+		nbEv := ParseRouterFilterlogLine(nbLine)
+		if nbEv == nil {
+			t.Fatalf("expected parsed IPv4 UDP 137 filterlog event")
+		}
+		if nbEv.IsThreat || nbEv.ShouldAutoBan {
+			t.Fatalf("expected NetBIOS 137/UDP to %s not to trigger threat/autoban, got %+v", dst, nbEv)
+		}
+	}
 }
 
 func TestRouterThreatDetector_CustomGatewayIP(t *testing.T) {

@@ -39,8 +39,6 @@ var (
 		2323: "Mirai Telnet",
 		445:  "SMB (EternalBlue / WannaCry)",
 		135:  "MS RPC Exploit",
-		137:  "NetBIOS Name Service",
-		138:  "NetBIOS Datagram",
 		139:  "NetBIOS Session",
 		1433: "MS SQL Brute-Force",
 		5555: "ADB Backdoor / Miner",
@@ -235,6 +233,15 @@ func IsPrivateOrLocalIP(ipStr string) bool {
 
 // Evaluate performs behavioral analysis on the connection event without relying on static whitelists.
 func (d *RouterThreatDetector) Evaluate(ev *RouterEvent) {
+	if ev == nil {
+		return
+	}
+	if IsIgnoredBroadcastOrMulticast(ev.DstHost) {
+		ev.IsThreat = false
+		ev.ShouldAutoBan = false
+		return
+	}
+
 	// Fast-Path: 99.9% of traffic is normal (ports 80, 443, 53, etc.) and not directed to local gateway
 	desc, isExploit := dangerousExploitPorts[ev.DstPort]
 	isSensitive := d.IsSensitivePort(ev.DstPort)
