@@ -17,11 +17,13 @@ type ClientInboundSpec struct {
 	HTTPPort      int         `json:"httpPort"`
 	ListenAddress string      `json:"listenAddress"` // e.g. "127.0.0.1" or "0.0.0.0"
 
-	// SOCKS5 Authentication (for mobile loopback leak protection)
-	AuthEnabled      bool   `json:"authEnabled,omitempty"`
-	AuthUsername     string `json:"authUsername,omitempty"`
-	AuthPassword     string `json:"authPassword,omitempty"`
-	SniffingDisabled bool   `json:"sniffingDisabled,omitempty"`
+	// SOCKS5 Authentication (for mobile loopback leak protection) & Sniffing
+	AuthEnabled       bool     `json:"authEnabled,omitempty"`
+	AuthUsername      string   `json:"authUsername,omitempty"`
+	AuthPassword      string   `json:"authPassword,omitempty"`
+	SniffingDisabled  bool     `json:"sniffingDisabled,omitempty"`
+	SniffDestOverride []string `json:"sniffDestOverride,omitempty"`
+	SniffRouteOnly    *bool    `json:"sniffRouteOnly,omitempty"`
 
 	// TUN Settings
 	TunInterfaceName string   `json:"tunInterfaceName,omitempty"` // e.g. "sentinel-tun"

@@ -54,7 +54,7 @@ func OptimizeCIDRs(ips []string) []string {
 			continue
 		}
 
-		if strings.HasPrefix(tr, "geoip:") {
+		if strings.HasPrefix(tr, "geoip:") || strings.HasPrefix(tr, "ext:") {
 			if !seenGeo[tr] {
 				seenGeo[tr] = true
 				geoTags = append(geoTags, tr)
@@ -153,9 +153,9 @@ func OptimizeDomains(domains []string) []string {
 			continue
 		}
 
-		if strings.HasPrefix(tr, "geosite:") || strings.HasPrefix(tr, "regexp:") ||
-			strings.HasPrefix(tr, "regex:") || strings.HasPrefix(tr, "keyword:") ||
-			strings.HasPrefix(tr, "full:") {
+		if strings.HasPrefix(tr, "geosite:") || strings.HasPrefix(tr, "ext:") ||
+			strings.HasPrefix(tr, "regexp:") || strings.HasPrefix(tr, "regex:") ||
+			strings.HasPrefix(tr, "keyword:") || strings.HasPrefix(tr, "full:") {
 			if !seenSpecial[tr] {
 				seenSpecial[tr] = true
 				specialTags = append(specialTags, tr)

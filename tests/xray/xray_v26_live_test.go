@@ -200,3 +200,164 @@ func TestLiveXray26_AllProtocolsAndFeatures(t *testing.T) {
 		t.Fatalf("expected ECHConfigList round-trip, got: %q", parsedBack.ECHConfigList)
 	}
 }
+
+func TestLiveXray2612_FlatClientOutboundsAndMultiHop(t *testing.T) {
+	c := xray.NewCompiler()
+	realityKeys, err := crypto.GenerateX25519KeyPair()
+	if err != nil {
+		t.Fatalf("reality keypair error: %v", err)
+	}
+	cases := []struct {
+		name string
+		spec *ast.ConfigSpec
+	}{
+		{
+			name: "Flat_VLESS_MobileVPN",
+			spec: &ast.ConfigSpec{
+				TargetCore:  ast.CoreXray,
+				CoreVersion: "v26.12.22",
+				LogLevel:    "info",
+				ClientInbound: &ast.ClientInboundSpec{
+					Mode:         ast.InboundModeMobileVpn,
+					SocksPort:    29499,
+					AuthEnabled:  true,
+					AuthUsername: "testuser1",
+					AuthPassword: "testpassword12345",
+				},
+				ServerNode: &ast.ServerProfile{
+					Name:        "local",
+					Protocol:    ast.ProtoVLESS,
+					Address:     "198.51.100.30",
+					Port:        443,
+					UUID:        "11111111-1111-4111-8111-111111111111",
+					Flow:        "xtls-rprx-vision",
+					Transport:   "tcp",
+					Security:    ast.SecurityReality,
+					SNI:         "www.example.com",
+					PublicKey:   realityKeys.PublicKey,
+					ShortID:     "abcd1234",
+					Fingerprint: "firefox",
+					SpiderX:     "/",
+				},
+				Routing: &ast.RoutingSpec{
+					DefaultAction:  ast.ActionProxy,
+					DomainStrategy: "IPOnDemand",
+					OverrideDNS:    true,
+					Rules: []ast.RoutingRule{
+						{Action: ast.ActionBlock, Protocols: []string{"bittorrent"}},
+						{Action: ast.ActionProxy, IPs: []string{"geoip:private"}},
+						{Action: ast.ActionDirect, Domains: []string{"geosite:yandex"}, IPs: []string{"geoip:ru"}},
+					},
+				},
+			},
+		},
+		{
+			name: "Flat_MultiHop_SocksToVLESS",
+			spec: &ast.ConfigSpec{
+				TargetCore:  ast.CoreXray,
+				CoreVersion: "v26.12.22",
+				ClientInbound: &ast.ClientInboundSpec{
+					Mode:      ast.InboundModeMobileVpn,
+					SocksPort: 10808,
+				},
+				ChainNodes: []*ast.ServerProfile{
+					{
+						Name:     "entry-gateway",
+						Protocol: ast.ProtoSocks,
+						Address:  "127.0.0.1",
+						Port:     18991,
+						Username: "entryu",
+						Password: "entrypassword1234",
+					},
+					{
+						Name:      "exit-vless",
+						Protocol:  ast.ProtoVLESS,
+						Address:   "198.51.100.55",
+						Port:      443,
+						UUID:      "11111111-1111-1111-1111-111111111111",
+						Security:  ast.SecurityTLS,
+						SNI:       "exit.example.test",
+						Transport: "tcp",
+					},
+				},
+				Routing: &ast.RoutingSpec{
+					DefaultAction:  ast.ActionProxy,
+					DomainStrategy: "IPOnDemand",
+				},
+			},
+		},
+		{
+			name: "Flat_VMess_Trojan_SS_HTTP",
+			spec: &ast.ConfigSpec{
+				TargetCore:  ast.CoreXray,
+				CoreVersion: "v26.12.22",
+				ClientInbound: &ast.ClientInboundSpec{
+					Mode:      ast.InboundModeSystemProxy,
+					SocksPort: 10828,
+				},
+				ServerNode: &ast.ServerProfile{
+					Name:     "main-trojan",
+					Protocol: ast.ProtoTrojan,
+					Address:  "198.51.100.10",
+					Port:     443,
+					Password: "tr-pw",
+					Security: ast.SecurityTLS,
+					SNI:      "tr.example.test",
+				},
+				Routing: &ast.RoutingSpec{
+					DefaultAction: ast.ActionProxy,
+					Outbounds: []map[string]interface{}{
+						{
+							"tag":      "extra-vmess",
+							"protocol": "vmess",
+							"settings": map[string]interface{}{
+								"vnext": []interface{}{
+									map[string]interface{}{
+										"address": "198.51.100.11",
+										"port":    443,
+										"users":   []interface{}{map[string]interface{}{"id": "22222222-2222-2222-2222-222222222222", "security": "auto"}},
+									},
+								},
+							},
+							"streamSettings": map[string]interface{}{"network": "ws", "security": "tls", "tlsSettings": map[string]interface{}{"serverName": "vm.example.test"}},
+						},
+						{
+							"tag":      "extra-ss",
+							"protocol": "shadowsocks",
+							"settings": map[string]interface{}{
+								"servers": []interface{}{
+									map[string]interface{}{"address": "198.51.100.12", "port": 8388, "method": "aes-256-gcm", "password": "ss-password"},
+								},
+							},
+						},
+						{
+							"tag":      "extra-http",
+							"protocol": "http",
+							"settings": map[string]interface{}{
+								"servers": []interface{}{
+									map[string]interface{}{"address": "127.0.0.1", "port": 3128, "users": []interface{}{map[string]interface{}{"user": "hu", "pass": "hp"}}},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, _, err := c.Compile(tc.spec)
+			if err != nil {
+				t.Fatalf("%s Compile failed: %v", tc.name, err)
+			}
+			if strings.Contains(cfg, `"vnext"`) || strings.Contains(cfg, `"servers": [`) {
+				// Note: dns.servers is allowed; verify outbounds contain no legacy nested keys via exact phrase check
+				if strings.Contains(cfg, `"vnext"`) {
+					t.Fatalf("%s must not emit legacy outbound vnext for v26.12.22:\n%s", tc.name, cfg)
+				}
+			}
+			runXraySyntaxCheck(t, tc.name, cfg)
+		})
+	}
+}

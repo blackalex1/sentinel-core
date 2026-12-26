@@ -130,7 +130,7 @@ func AppendRoutingOutbounds(spec *ast.ConfigSpec, outboundsList *[]map[string]in
 			}
 		}
 
-		normalizeVlessOrVmessUsers(proto, settingsMap, streamSettingsMap)
+		normalizeVlessOrVmessUsers(proto, settingsMap, streamSettingsMap, spec.CoreVersion)
 
 		xrayOb := map[string]interface{}{"protocol": proto, "tag": tag}
 		if len(settingsMap) > 0 {
@@ -387,7 +387,7 @@ func normalizeRoutingOutbound(proto string, settingsMap, streamSettingsMap map[s
 		return "masque", settingsMap, streamSettingsMap
 	}
 
-	protoOut, normSettings := normalizeOutboundSettings(pLower, settingsMap)
+	protoOut, normSettings := normalizeOutboundSettings(pLower, settingsMap, coreVersion)
 	return protoOut, normSettings, streamSettingsMap
 }
 
@@ -455,12 +455,24 @@ func normalizeRoutingStreamSettings(streamSettingsMap map[string]interface{}) {
 	}
 }
 
-func normalizeOutboundSettings(proto string, settingsMap map[string]interface{}) (string, map[string]interface{}) {
+func normalizeOutboundSettings(proto string, settingsMap map[string]interface{}, coreVersion string) (string, map[string]interface{}) {
 	if proto == "hysteria2" || proto == "hysteria" {
 		if v, ok := settingsMap["version"]; !ok || v == nil || v == 0 || v == float64(0) {
 			settingsMap["version"] = 2
 		}
 		return "hysteria", settingsMap
+	}
+	if common.SupportsXrayFlatOutbounds(coreVersion) {
+		settingsMap = common.FlattenLegacyXrayOutboundSettings(proto, settingsMap)
+		if proto == "socks" {
+			if addr, _ := settingsMap["address"].(string); addr == "" {
+				settingsMap["address"] = "127.0.0.1"
+			}
+			if _, hasPort := settingsMap["port"]; !hasPort {
+				settingsMap["port"] = 10808
+			}
+		}
+		return proto, settingsMap
 	}
 	if proto == "socks" {
 		if _, ok := settingsMap["servers"]; !ok {
@@ -482,13 +494,29 @@ func normalizeOutboundSettings(proto string, settingsMap map[string]interface{})
 	return proto, settingsMap
 }
 
-func normalizeVlessOrVmessUsers(proto string, settingsMap, streamSettingsMap map[string]interface{}) {
+func normalizeVlessOrVmessUsers(proto string, settingsMap, streamSettingsMap map[string]interface{}, coreVersion string) {
 	if proto != "vless" && proto != "vmess" {
 		return
 	}
 	secVal := ""
 	if streamSettingsMap != nil {
 		secVal, _ = streamSettingsMap["security"].(string)
+	}
+	if common.SupportsXrayFlatOutbounds(coreVersion) {
+		if proto == "vless" {
+			if enc, ok := settingsMap["encryption"].(string); !ok || enc == "" {
+				settingsMap["encryption"] = "none"
+			}
+			if secVal != "tls" && secVal != "reality" {
+				delete(settingsMap, "flow")
+			}
+		} else if sec, ok := settingsMap["security"].(string); !ok || sec == "" {
+			settingsMap["security"] = "auto"
+		}
+		if _, hasID := settingsMap["id"]; !hasID {
+			settingsMap["id"] = "00000000-0000-0000-0000-000000000000"
+		}
+		return
 	}
 	vnextList, ok := settingsMap["vnext"].([]interface{})
 	if !ok {

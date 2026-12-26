@@ -145,6 +145,9 @@ func compileRawConfig(rawJSON string, spec *ast.ConfigSpec) (string, bool, error
 	}
 	rawConfig["inbounds"] = finalInbounds
 	ensureRawBalancerFallbacks(rawConfig)
+	if spec != nil && common.SupportsXrayFlatOutbounds(spec.CoreVersion) {
+		flattenRawOutboundsForV2612(rawConfig)
+	}
 
 	if spec.DNS != nil {
 		if _, hasDNS := rawConfig["dns"]; !hasDNS {
@@ -152,7 +155,8 @@ func compileRawConfig(rawJSON string, spec *ast.ConfigSpec) (string, bool, error
 		}
 	}
 
-	if spec.Routing != nil && len(spec.Routing.Rules) > 0 {
+	if spec.Routing != nil && (len(spec.Routing.Rules) > 0 || spec.Routing.DefaultAction == ast.ActionDirect || spec.Routing.DefaultAction == ast.ActionBlock) {
+		ensureRawDefaultOutbounds(rawConfig, spec)
 		routingMap, _ := rawConfig["routing"].(map[string]interface{})
 		if routingMap == nil {
 			routingMap = map[string]interface{}{
@@ -161,7 +165,15 @@ func compileRawConfig(rawJSON string, spec *ast.ConfigSpec) (string, bool, error
 		}
 		existingRules, _ := routingMap["rules"].([]interface{})
 		compiled := routing.Build(spec)
+		if spec.Routing.DomainStrategy != "" {
+			if ds, ok := compiled["domainStrategy"].(string); ok && ds != "" {
+				routingMap["domainStrategy"] = ds
+			}
+		} else if _, hasDS := routingMap["domainStrategy"]; !hasDS {
+			routingMap["domainStrategy"] = compiled["domainStrategy"]
+		}
 		if extraRules, ok := compiled["rules"].([]map[string]interface{}); ok && len(extraRules) > 0 {
+			remapRawProxyRules(extraRules, rawConfig, routingMap, spec)
 			merged := make([]interface{}, 0, len(extraRules)+len(existingRules))
 			for _, r := range extraRules {
 				merged = append(merged, r)
@@ -181,6 +193,106 @@ func compileRawConfig(rawJSON string, spec *ast.ConfigSpec) (string, bool, error
 		return "", true, fmt.Errorf("failed to format raw xray json config: %w", err)
 	}
 	return string(formatted), true, nil
+}
+
+func ensureRawDefaultOutbounds(rawConfig map[string]interface{}, spec *ast.ConfigSpec) {
+	rawObs, _ := rawConfig["outbounds"].([]interface{})
+	present := make(map[string]bool, len(rawObs))
+	for _, item := range rawObs {
+		if ob, ok := item.(map[string]interface{}); ok {
+			if tag, _ := ob["tag"].(string); tag != "" {
+				present[tag] = true
+			}
+		}
+	}
+	defaults := appendDefaultOutbounds(nil, spec)
+	for _, defOb := range defaults {
+		tag, _ := defOb["tag"].(string)
+		if tag != "" && !present[tag] {
+			rawObs = append(rawObs, defOb)
+			present[tag] = true
+		}
+	}
+	rawConfig["outbounds"] = rawObs
+}
+
+func flattenRawOutboundsForV2612(rawConfig map[string]interface{}) {
+	rawObs, ok := rawConfig["outbounds"].([]interface{})
+	if !ok {
+		return
+	}
+	for _, item := range rawObs {
+		ob, ok := item.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		proto, _ := ob["protocol"].(string)
+		if settings, ok := ob["settings"].(map[string]interface{}); ok && settings != nil {
+			ob["settings"] = common.FlattenLegacyXrayOutboundSettings(proto, settings)
+		}
+	}
+}
+
+func resolveRawPrimaryProxyTarget(rawConfig, routingMap map[string]interface{}, spec *ast.ConfigSpec) (outboundTag, balancerTag string) {
+	rawObs, _ := rawConfig["outbounds"].([]interface{})
+	presentTags := make(map[string]bool, len(rawObs))
+	var firstProxyTag string
+	for _, item := range rawObs {
+		ob, ok := item.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		tag, _ := ob["tag"].(string)
+		if tag != "" {
+			presentTags[tag] = true
+		}
+		proto := strings.ToLower(strings.TrimSpace(fmt.Sprint(ob["protocol"])))
+		tagLower := strings.ToLower(tag)
+		if firstProxyTag == "" && tag != "" &&
+			proto != "freedom" && proto != "blackhole" && proto != "dns" && proto != "" &&
+			tagLower != "direct" && tagLower != "block" && tagLower != "blocked" && tagLower != "dns-out" && tagLower != "api" {
+			firstProxyTag = tag
+		}
+	}
+
+	if spec != nil && spec.ServerNode != nil && spec.ServerNode.Name != "" && presentTags[spec.ServerNode.Name] {
+		return spec.ServerNode.Name, ""
+	}
+	if presentTags["proxy"] {
+		return "proxy", ""
+	}
+	if balancers, ok := routingMap["balancers"].([]interface{}); ok {
+		for _, b := range balancers {
+			if bMap, ok := b.(map[string]interface{}); ok {
+				if bt, _ := bMap["tag"].(string); bt != "" {
+					return "", bt
+				}
+			}
+		}
+	}
+	return firstProxyTag, ""
+}
+
+func remapRawProxyRules(extraRules []map[string]interface{}, rawConfig, routingMap map[string]interface{}, spec *ast.ConfigSpec) {
+	placeholderTag := "proxy"
+	if spec != nil && spec.ServerNode != nil && spec.ServerNode.Name != "" {
+		placeholderTag = spec.ServerNode.Name
+	}
+	targetTag, balancerTag := resolveRawPrimaryProxyTarget(rawConfig, routingMap, spec)
+	if targetTag == "" && balancerTag == "" {
+		return
+	}
+	for _, rule := range extraRules {
+		obTag, _ := rule["outboundTag"].(string)
+		if obTag == placeholderTag || obTag == "proxy" {
+			if balancerTag != "" {
+				delete(rule, "outboundTag")
+				rule["balancerTag"] = balancerTag
+			} else if targetTag != "" {
+				rule["outboundTag"] = targetTag
+			}
+		}
+	}
 }
 
 func ensureRawBalancerFallbacks(rawConfig map[string]interface{}) {

@@ -252,3 +252,65 @@ func TestBuildWithSpec_TransportsTLSOptionsExtraProtocolsAndStrict(t *testing.T)
 		t.Errorf("expected strictSNI error for Trojan TLS without SNI")
 	}
 }
+
+func TestBuildWithSpec_FlatOutboundsForXray2612AndLegacyForPre2612(t *testing.T) {
+	nodes := []*ast.ServerProfile{
+		{
+			Name: "vl", Protocol: ast.ProtoVLESS, Address: "198.51.100.1", Port: 443,
+			UUID: "11111111-1111-1111-1111-111111111111", Flow: "xtls-rprx-vision", Security: "reality", SNI: "a.test", PublicKey: "pk",
+		},
+		{
+			Name: "vm", Protocol: ast.ProtoVMess, Address: "198.51.100.2", Port: 443,
+			UUID: "22222222-2222-2222-2222-222222222222", Cipher: "aes-128-gcm", Security: "tls", SNI: "b.test",
+		},
+		{
+			Name: "tr", Protocol: ast.ProtoTrojan, Address: "198.51.100.3", Port: 443,
+			Password: "tr-pw", Security: "tls", SNI: "c.test",
+		},
+		{
+			Name: "ss", Protocol: ast.ProtoShadowsocks, Address: "198.51.100.4", Port: 8388,
+			Cipher: "aes-256-gcm", Password: "ss-pw",
+		},
+		{
+			Name: "sk", Protocol: ast.ProtoSocks, Address: "127.0.0.1", Port: 18080,
+			Username: "su", Password: "sp",
+		},
+		{
+			Name: "ht", Protocol: ast.ProtoHTTP, Address: "127.0.0.1", Port: 18081,
+			Username: "hu", Password: "hp",
+		},
+	}
+
+	for _, n := range nodes {
+		flatOut, err := BuildWithCoreVersion(n.Name, n, "v26.12.22")
+		if err != nil {
+			t.Fatalf("%s v26.12.22 error: %v", n.Name, err)
+		}
+		flatSettings := flatOut["settings"].(map[string]interface{})
+		if _, hasVnext := flatSettings["vnext"]; hasVnext {
+			t.Fatalf("%s on v26.12.22 must not emit settings.vnext: %+v", n.Name, flatSettings)
+		}
+		if _, hasServers := flatSettings["servers"]; hasServers {
+			t.Fatalf("%s on v26.12.22 must not emit settings.servers: %+v", n.Name, flatSettings)
+		}
+		if flatSettings["address"] != n.Address || flatSettings["port"] != n.Port {
+			t.Fatalf("%s on v26.12.22 missing flat address/port: %+v", n.Name, flatSettings)
+		}
+
+		legacyOut, err := BuildWithCoreVersion(n.Name, n, "v26.11.9")
+		if err != nil {
+			t.Fatalf("%s v26.11.9 error: %v", n.Name, err)
+		}
+		legacySettings := legacyOut["settings"].(map[string]interface{})
+		switch n.Protocol {
+		case ast.ProtoVLESS, ast.ProtoVMess:
+			if _, hasVnext := legacySettings["vnext"]; !hasVnext {
+				t.Fatalf("%s on v26.11.9 should preserve settings.vnext: %+v", n.Name, legacySettings)
+			}
+		default:
+			if _, hasServers := legacySettings["servers"]; !hasServers {
+				t.Fatalf("%s on v26.11.9 should preserve settings.servers: %+v", n.Name, legacySettings)
+			}
+		}
+	}
+}

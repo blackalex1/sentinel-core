@@ -86,11 +86,34 @@ func BuildXrayAndroidTunInbound(cb *ast.ClientInboundSpec) map[string]interface{
 		"tag":      "tun-in",
 		"protocol": "tun",
 		"settings": tunSettings,
-		"sniffing": map[string]interface{}{
-			"enabled":      true,
-			"destOverride": []string{"http", "tls", "quic"},
-			"routeOnly":    false,
-		},
+		"sniffing": BuildXrayTunSniffing(cb, false),
+	}
+}
+
+// BuildXrayTunSniffing constructs the Xray inbound sniffing block from ClientInboundSpec options.
+func BuildXrayTunSniffing(cb *ast.ClientInboundSpec, defaultRouteOnly bool) map[string]interface{} {
+	if cb != nil && cb.SniffingDisabled {
+		return map[string]interface{}{
+			"enabled": false,
+		}
+	}
+	destOverride := []string{"http", "tls", "quic"}
+	if cb != nil && cb.SniffDestOverride != nil {
+		destOverride = append([]string(nil), cb.SniffDestOverride...)
+	}
+	if len(destOverride) == 0 {
+		return map[string]interface{}{
+			"enabled": false,
+		}
+	}
+	routeOnly := defaultRouteOnly
+	if cb != nil && cb.SniffRouteOnly != nil {
+		routeOnly = *cb.SniffRouteOnly
+	}
+	return map[string]interface{}{
+		"enabled":      true,
+		"destOverride": destOverride,
+		"routeOnly":    routeOnly,
 	}
 }
 

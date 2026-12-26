@@ -47,21 +47,21 @@ func BuildWithSpec(tag string, node *ast.ServerProfile, coreVersion string, stri
 
 	switch proto {
 	case ast.ProtoVLESS:
-		out, err = buildVLESSOutboundWithStrict(tag, node, strictSNI)
+		out, err = buildVLESSOutboundWithStrict(tag, node, coreVersion, strictSNI)
 	case ast.ProtoVMess:
-		out, err = buildVMessOutboundWithStrict(tag, node, strictSNI)
+		out, err = buildVMessOutboundWithStrict(tag, node, coreVersion, strictSNI)
 	case ast.ProtoTrojan:
-		out, err = buildTrojanOutboundWithStrict(tag, node, strictSNI)
+		out, err = buildTrojanOutboundWithStrict(tag, node, coreVersion, strictSNI)
 	case ast.ProtoShadowsocks, "ss":
-		out, err = buildShadowsocksOutbound(tag, node)
+		out, err = buildShadowsocksOutboundWithCoreVersion(tag, node, coreVersion)
 	case ast.ProtoWireGuard, "wg":
 		out, err = buildWireGuardOutbound(tag, node)
 	case ast.ProtoHysteria2, "hysteria":
 		out, err = buildHysteria2OutboundWithStrict(tag, node, coreVersion, strictSNI)
 	case ast.ProtoSocks, "socks5":
-		out, err = buildSocksOutboundWithStrict(tag, node, strictSNI)
+		out, err = buildSocksOutboundWithStrict(tag, node, coreVersion, strictSNI)
 	case ast.ProtoHTTP, "https":
-		out, err = buildHttpOutboundWithStrict(tag, node, strictSNI)
+		out, err = buildHttpOutboundWithStrict(tag, node, coreVersion, strictSNI)
 	case ast.ProtoMasque:
 		out, err = buildMasqueOutbound(tag, node, strictSNI)
 	case ast.ProtoLoopback:

@@ -1957,3 +1957,165 @@ func TestXrayCompiler_TunDirectAndProxyOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestXrayCompiler_RawJsonConfig_InjectsCustomRulesAndRemapsProxyTargets(t *testing.T) {
+	c := NewCompiler()
+	rawDirectPrimary := `{
+		"log": {"loglevel": "warning"},
+		"outbounds": [
+			{"tag": "vless-custom", "protocol": "vless", "settings": {"vnext": []}},
+			{"tag": "direct", "protocol": "freedom"}
+		]
+	}`
+	spec := &ast.ConfigSpec{
+		TargetCore:    ast.CoreXray,
+		RawJSONConfig: rawDirectPrimary,
+		ClientInbound: &ast.ClientInboundSpec{
+			Mode:      ast.InboundModeMobileVpn,
+			SocksPort: 10808,
+		},
+		Routing: &ast.RoutingSpec{
+			DefaultAction:  ast.ActionProxy,
+			DomainStrategy: "IPOnDemand",
+			Rules: []ast.RoutingRule{
+				{Action: ast.ActionDirect, IPs: []string{"1.1.1.1"}},
+				{Action: ast.ActionProxy, Domains: []string{"example.com"}},
+				{Action: ast.ActionBlock, Domains: []string{"ads.example.com"}},
+			},
+		},
+	}
+
+	outJSON, _, err := c.Compile(spec)
+	if err != nil {
+		t.Fatalf("Compile(rawDirectPrimary) failed: %v", err)
+	}
+	var parsed map[string]interface{}
+	if err := json.Unmarshal([]byte(outJSON), &parsed); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	outbounds := parsed["outbounds"].([]interface{})
+	tags := map[string]bool{}
+	for _, rawOb := range outbounds {
+		if ob, ok := rawOb.(map[string]interface{}); ok {
+			if tag, ok := ob["tag"].(string); ok {
+				tags[tag] = true
+			}
+		}
+	}
+	for _, reqTag := range []string{"vless-custom", "direct", "block", "dns-out"} {
+		if !tags[reqTag] {
+			t.Fatalf("expected outbound tag %q ensured in raw config, got %+v", reqTag, tags)
+		}
+	}
+	routingObj := parsed["routing"].(map[string]interface{})
+	if routingObj["domainStrategy"] != "IPOnDemand" {
+		t.Fatalf("expected domainStrategy=IPOnDemand, got %v", routingObj["domainStrategy"])
+	}
+	rules := routingObj["rules"].([]interface{})
+	var foundRemappedProxy, foundBlock bool
+	for _, rawRule := range rules {
+		r := rawRule.(map[string]interface{})
+		if doms, ok := r["domain"].([]interface{}); ok && len(doms) > 0 {
+			if doms[0] == "example.com" && r["outboundTag"] == "vless-custom" {
+				foundRemappedProxy = true
+			}
+			if doms[0] == "ads.example.com" && r["outboundTag"] == "block" {
+				foundBlock = true
+			}
+		}
+	}
+	if !foundRemappedProxy {
+		t.Fatalf("expected custom proxy rule remapped to 'vless-custom', got rules=%+v", rules)
+	}
+	if !foundBlock {
+		t.Fatalf("expected custom block rule in compiled raw config, got rules=%+v", rules)
+	}
+
+	rawBalancerPrimary := `{
+		"outbounds": [
+			{"tag": "hop-a", "protocol": "vless", "settings": {}},
+			{"tag": "hop-b", "protocol": "vless", "settings": {}}
+		],
+		"routing": {
+			"balancers": [{"tag": "auto-bal", "selector": ["hop-"]}],
+			"rules": []
+		}
+	}`
+	specBal := &ast.ConfigSpec{
+		TargetCore:    ast.CoreXray,
+		RawJSONConfig: rawBalancerPrimary,
+		Routing: &ast.RoutingSpec{
+			DefaultAction: ast.ActionProxy,
+			Rules: []ast.RoutingRule{
+				{Action: ast.ActionProxy, Domains: []string{"bal.example.org"}},
+			},
+		},
+	}
+	outBalJSON, _, err := c.Compile(specBal)
+	if err != nil {
+		t.Fatalf("Compile(rawBalancerPrimary) failed: %v", err)
+	}
+	var parsedBal map[string]interface{}
+	if err := json.Unmarshal([]byte(outBalJSON), &parsedBal); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	balRules := parsedBal["routing"].(map[string]interface{})["rules"].([]interface{})
+	var foundBalDomainRule bool
+	for _, rawRule := range balRules {
+		r := rawRule.(map[string]interface{})
+		if doms, ok := r["domain"].([]interface{}); ok && len(doms) > 0 && doms[0] == "bal.example.org" {
+			foundBalDomainRule = true
+			if r["balancerTag"] != "auto-bal" {
+				t.Fatalf("expected injected proxy rule to target balancerTag='auto-bal', got %+v", r)
+			}
+		}
+	}
+	if !foundBalDomainRule {
+		t.Fatalf("expected injected 'bal.example.org' rule in compiled raw balancer config, got %+v", balRules)
+	}
+}
+
+func TestXrayCompiler_RawJsonConfig_FlattensLegacyVnextForXray2612(t *testing.T) {
+	c := NewCompiler()
+	rawLegacy := `{
+		"outbounds": [
+			{
+				"tag": "vless-raw",
+				"protocol": "vless",
+				"settings": {
+					"vnext": [{
+						"address": "198.51.100.99",
+						"port": 443,
+						"users": [{"id": "11111111-1111-1111-1111-111111111111", "encryption": "none", "flow": "xtls-rprx-vision"}]
+					}]
+				}
+			}
+		]
+	}`
+	spec := &ast.ConfigSpec{
+		TargetCore:    ast.CoreXray,
+		CoreVersion:   "v26.12.22",
+		RawJSONConfig: rawLegacy,
+		Routing: &ast.RoutingSpec{
+			DefaultAction: ast.ActionProxy,
+			Rules:         []ast.RoutingRule{{Action: ast.ActionDirect, IPs: []string{"1.1.1.1"}}},
+		},
+	}
+
+	outJSON, _, err := c.Compile(spec)
+	if err != nil {
+		t.Fatalf("Compile failed: %v", err)
+	}
+	var parsed map[string]interface{}
+	if err := json.Unmarshal([]byte(outJSON), &parsed); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	ob0 := parsed["outbounds"].([]interface{})[0].(map[string]interface{})
+	st := ob0["settings"].(map[string]interface{})
+	if _, hasVnext := st["vnext"]; hasVnext {
+		t.Fatalf("expected legacy settings.vnext removed for v26.12.22, got %+v", st)
+	}
+	if st["address"] != "198.51.100.99" || st["id"] != "11111111-1111-1111-1111-111111111111" {
+		t.Fatalf("unexpected flattened raw vless settings: %+v", st)
+	}
+}

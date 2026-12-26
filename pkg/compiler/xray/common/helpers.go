@@ -97,22 +97,106 @@ func ResolveHysteriaTargetPort(port int, portHopping string) int {
 	return port
 }
 
-// SupportsXrayUdpHop reports whether coreVersion supports Xray 26.10+ udphop finalmask.
-func SupportsXrayUdpHop(coreVersion string) bool {
+// ParseXrayMajorMinor extracts major and minor numeric components from coreVersion (e.g. "v26.12.22").
+func ParseXrayMajorMinor(coreVersion string) (int, int, bool) {
 	v := strings.TrimSpace(strings.TrimPrefix(coreVersion, "v"))
 	if v == "" {
-		return false
+		return 0, 0, false
 	}
 	parts := strings.Split(v, ".")
 	if len(parts) < 2 {
-		return false
+		return 0, 0, false
 	}
-	major, err1 := strconv.Atoi(parts[0])
-	minor, err2 := strconv.Atoi(parts[1])
+	majorPart := strings.SplitN(strings.SplitN(parts[0], "-", 2)[0], "+", 2)[0]
+	minorPart := strings.SplitN(strings.SplitN(parts[1], "-", 2)[0], "+", 2)[0]
+	major, err1 := strconv.Atoi(majorPart)
+	minor, err2 := strconv.Atoi(minorPart)
 	if err1 != nil || err2 != nil {
+		return 0, 0, false
+	}
+	return major, minor, true
+}
+
+// SupportsXrayVersionAtLeast reports whether coreVersion is >= wantMajor.wantMinor.
+func SupportsXrayVersionAtLeast(coreVersion string, wantMajor, wantMinor int) bool {
+	major, minor, ok := ParseXrayMajorMinor(coreVersion)
+	if !ok {
 		return false
 	}
-	return major > 26 || (major == 26 && minor >= 10)
+	return major > wantMajor || (major == wantMajor && minor >= wantMinor)
+}
+
+// SupportsXrayUdpHop reports whether coreVersion supports Xray 26.10+ udphop finalmask.
+func SupportsXrayUdpHop(coreVersion string) bool {
+	return SupportsXrayVersionAtLeast(coreVersion, 26, 10)
+}
+
+// SupportsXrayFlatOutbounds reports whether coreVersion >= 26.12, where Xray removed nested vnext/servers
+// in client outbound settings in favor of flat address/port/credential fields directly inside settings.
+func SupportsXrayFlatOutbounds(coreVersion string) bool {
+	return SupportsXrayVersionAtLeast(coreVersion, 26, 12)
+}
+
+func firstMapElement(raw interface{}) map[string]interface{} {
+	switch s := raw.(type) {
+	case []interface{}:
+		if len(s) > 0 {
+			if m, ok := s[0].(map[string]interface{}); ok {
+				return m
+			}
+		}
+	case []map[string]interface{}:
+		if len(s) > 0 {
+			return s[0]
+		}
+	}
+	return nil
+}
+
+// FlattenLegacyXrayOutboundSettings converts deprecated Xray vnext/servers client outbound settings
+// into Xray 26.12+ flat settings while leaving other protocols and already-flat objects untouched.
+func FlattenLegacyXrayOutboundSettings(proto string, settings map[string]interface{}) map[string]interface{} {
+	if settings == nil {
+		return nil
+	}
+	pLower := strings.ToLower(strings.TrimSpace(proto))
+	flat := CloneMap(settings)
+
+	switch pLower {
+	case "vless", "vmess":
+		if rec := firstMapElement(flat["vnext"]); rec != nil {
+			copyIfMissing(flat, rec, "address", "port")
+			if user := firstMapElement(rec["users"]); user != nil {
+				copyIfMissing(flat, user, "id", "encryption", "flow", "security", "level", "email")
+			}
+		}
+		delete(flat, "vnext")
+		delete(flat, "users")
+		delete(flat, "alterId")
+	case "trojan", "shadowsocks", "ss", "socks", "socks5", "http", "https":
+		if srv := firstMapElement(flat["servers"]); srv != nil {
+			copyIfMissing(flat, srv, "address", "port", "password", "method", "level", "email", "user", "pass")
+			if user := firstMapElement(srv["users"]); user != nil {
+				copyIfMissing(flat, user, "user", "pass", "level", "email")
+			}
+		}
+		delete(flat, "servers")
+	}
+	return flat
+}
+
+func copyIfMissing(dst, src map[string]interface{}, keys ...string) {
+	for _, k := range keys {
+		if _, exists := dst[k]; exists {
+			continue
+		}
+		if v, ok := src[k]; ok && v != nil {
+			if s, isStr := v.(string); isStr && s == "" {
+				continue
+			}
+			dst[k] = v
+		}
+	}
 }
 
 // FormatBrutalBandwidth formats bare numeric Mbps values with " mbps" suffix for Xray quicParams.

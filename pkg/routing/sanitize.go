@@ -16,8 +16,8 @@ func SanitizeDomain(raw string) string {
 		return ""
 	}
 
-	// Preserve geosite / domain / regexp / regex prefixes if present
-	if strings.HasPrefix(s, "geosite:") || strings.HasPrefix(s, "regexp:") || strings.HasPrefix(s, "regex:") {
+	// Preserve geosite / ext / regexp / regex prefixes if present
+	if strings.HasPrefix(s, "geosite:") || strings.HasPrefix(s, "ext:") || strings.HasPrefix(s, "regexp:") || strings.HasPrefix(s, "regex:") {
 		return s
 	}
 	if strings.HasPrefix(s, "domain:") {
@@ -64,7 +64,7 @@ func SanitizeIP(raw string) string {
 		return ""
 	}
 
-	if strings.HasPrefix(s, "geoip:") {
+	if strings.HasPrefix(s, "geoip:") || strings.HasPrefix(s, "ext:") {
 		return s
 	}
 	s = strings.TrimPrefix(s, "ip:")

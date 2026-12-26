@@ -20,6 +20,11 @@ import (
 )
 
 func findXrayBin() string {
+	if envBin := strings.TrimSpace(os.Getenv("XRAY_TEST_BIN")); envBin != "" {
+		if fi, err := os.Stat(envBin); err == nil && !fi.IsDir() {
+			return envBin
+		}
+	}
 	candidates := []string{
 		"../../bin/xray.exe",
 		"../../bin/xray",

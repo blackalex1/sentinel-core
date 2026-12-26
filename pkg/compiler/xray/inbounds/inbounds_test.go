@@ -520,3 +520,59 @@ func TestBuild_RealityXverAndOCSPStringCoercedToInt(t *testing.T) {
 		t.Fatalf("expected integer dokodemo port=8080, got %T (%#v)", dokoSet["port"], dokoSet["port"])
 	}
 }
+
+func TestBuild_MobileVpnSniffingDisabledAndCustomOverrides(t *testing.T) {
+	routeOnly := true
+	specDisabled := &ast.ConfigSpec{
+		TargetCore: ast.CoreXray,
+		ClientInbound: &ast.ClientInboundSpec{
+			Mode:             ast.InboundModeMobileVpn,
+			SocksPort:        10808,
+			SniffingDisabled: true,
+		},
+	}
+	inbsDisabled, err := Build(specDisabled)
+	if err != nil {
+		t.Fatalf("Build disabled sniffing failed: %v", err)
+	}
+	for _, inb := range inbsDisabled {
+		tag, _ := inb["tag"].(string)
+		if tag == "tun-in" || tag == "socks-in" {
+			sniff, ok := inb["sniffing"].(map[string]interface{})
+			if !ok || sniff["enabled"] != false {
+				t.Fatalf("expected %s sniffing.enabled=false, got %+v", tag, inb["sniffing"])
+			}
+		}
+	}
+
+	specCustom := &ast.ConfigSpec{
+		TargetCore: ast.CoreXray,
+		ClientInbound: &ast.ClientInboundSpec{
+			Mode:              ast.InboundModeMobileVpn,
+			SocksPort:         10808,
+			SniffingDisabled:  false,
+			SniffDestOverride: []string{"http", "tls"},
+			SniffRouteOnly:    &routeOnly,
+		},
+	}
+	inbsCustom, err := Build(specCustom)
+	if err != nil {
+		t.Fatalf("Build custom sniffing failed: %v", err)
+	}
+	for _, inb := range inbsCustom {
+		tag, _ := inb["tag"].(string)
+		if tag == "tun-in" || tag == "socks-in" {
+			sniff, ok := inb["sniffing"].(map[string]interface{})
+			if !ok {
+				t.Fatalf("expected %s sniffing object, got %T", tag, inb["sniffing"])
+			}
+			if sniff["enabled"] != true || sniff["routeOnly"] != true {
+				t.Fatalf("expected %s enabled=true & routeOnly=true, got %+v", tag, sniff)
+			}
+			dests, ok := sniff["destOverride"].([]string)
+			if !ok || len(dests) != 2 || dests[0] != "http" || dests[1] != "tls" {
+				t.Fatalf("expected %s destOverride=[http tls], got %#v", tag, sniff["destOverride"])
+			}
+		}
+	}
+}

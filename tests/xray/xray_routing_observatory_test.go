@@ -137,3 +137,70 @@ func TestXray_Inbounds_Socks_HTTP_Sniffing(t *testing.T) {
 	runXraySyntaxCheck(t, "Xray Inbounds Sniffing", res.ConfigJSON)
 	t.Logf("✅ Xray Inbounds with Sniffing verified")
 }
+
+// 4. DomainStrategy IPOnDemand & RawJsonConfig Rule Injection Verified with Real xray.exe
+func TestXray_RoutingDomainStrategyIPOnDemand_AndRawConfigCheck(t *testing.T) {
+	node := &ast.ServerProfile{
+		Protocol: ast.ProtoShadowsocks,
+		Address:  "198.51.100.70",
+		Port:     8388,
+		Cipher:   "aes-256-gcm",
+		Password: "SecretPassword_123!",
+		Name:     "ss-node",
+	}
+
+	spec := buildClientTestSpec(node)
+	spec.Routing = &ast.RoutingSpec{
+		DefaultAction:  ast.ActionProxy,
+		DomainStrategy: "IPOnDemand",
+		Rules: []ast.RoutingRule{
+			{Action: ast.ActionDirect, IPs: []string{"1.1.1.1"}},
+			{Action: ast.ActionProxy, Domains: []string{"example.com"}},
+		},
+	}
+
+	res, err := builder.BuildClientConfig(spec)
+	if err != nil {
+		t.Fatalf("BuildClientConfig failed: %v", err)
+	}
+
+	var parsed map[string]interface{}
+	if err := json.Unmarshal([]byte(res.ConfigJSON), &parsed); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	routingObj := parsed["routing"].(map[string]interface{})
+	if routingObj["domainStrategy"] != "IPOnDemand" {
+		t.Fatalf("expected domainStrategy=IPOnDemand, got %v", routingObj["domainStrategy"])
+	}
+	runXraySyntaxCheck(t, "Xray IPOnDemand Routing", res.ConfigJSON)
+
+	rawCfg := `{
+		"log": {"loglevel": "warning"},
+		"outbounds": [
+			{"tag": "my-entry-ss", "protocol": "shadowsocks", "settings": {"servers": [{"address": "198.51.100.71", "port": 8388, "method": "aes-256-gcm", "password": "SecretPassword_123!"}]}}
+		]
+	}`
+	rawSpec := &ast.ConfigSpec{
+		TargetCore:    ast.CoreXray,
+		RawJSONConfig: rawCfg,
+		ClientInbound: &ast.ClientInboundSpec{
+			Mode:      ast.InboundModeMobileVpn,
+			SocksPort: 10808,
+		},
+		Routing: &ast.RoutingSpec{
+			DefaultAction:  ast.ActionProxy,
+			DomainStrategy: "IPOnDemand",
+			Rules: []ast.RoutingRule{
+				{Action: ast.ActionDirect, Domains: []string{"intranet.local"}},
+				{Action: ast.ActionProxy, IPs: []string{"93.184.216.34"}},
+				{Action: ast.ActionBlock, Domains: []string{"geosite:category-ads-all"}},
+			},
+		},
+	}
+	rawRes, err := builder.BuildClientConfig(rawSpec)
+	if err != nil {
+		t.Fatalf("BuildClientConfig(rawCfg) failed: %v", err)
+	}
+	runXraySyntaxCheck(t, "Xray RawConfig Injected Rules", rawRes.ConfigJSON)
+	t.Logf("✅ Xray IPOnDemand & RawConfig custom rules passed live verification")
+}

@@ -227,3 +227,46 @@ func TestValidateRuleOrConfig(t *testing.T) {
 	}
 }
 
+func TestValidateRuleOrConfig_SupportsWildcardsUrlsRegexAndGeoAttrs(t *testing.T) {
+	validCases := []string{
+		"*.example.com",
+		".example.com",
+		"https://sub.example.com/path?a=1",
+		"http://portal.example.org:8443/login",
+		`regexp:^ads\..*\.ru$`,
+		`regex:tracker-[0-9]+`,
+		"geosite:youtube!cn",
+		"geosite:google@cn",
+		"geosite:!cn",
+		"geoip:private",
+		"geoip:!private",
+		"ext:geosite.dat:cn",
+		"ext:geoip_custom.dat:!private",
+		"ext:geosite.dat:geolocation-!cn@cn",
+		"192.168.10.0/24",
+	}
+	for _, tc := range validCases {
+		if ok, reason := ValidateRuleOrConfig(tc); !ok {
+			t.Fatalf("expected %q to pass validation, got reason=%q", tc, reason)
+		}
+	}
+
+	invalidCases := []string{
+		"regexp:[unclosed",
+		"regex:(unclosed",
+		"https://",
+		"geoip:!",
+		"geosite:!",
+		"ext:",
+		"ext:geosite.dat:",
+		"ext:geosite.dat:!",
+		"ext:../secret.dat:ru",
+		"ext:.hidden.dat:ru",
+	}
+	for _, tc := range invalidCases {
+		if ok, _ := ValidateRuleOrConfig(tc); ok {
+			t.Fatalf("expected %q to fail validation", tc)
+		}
+	}
+}
+

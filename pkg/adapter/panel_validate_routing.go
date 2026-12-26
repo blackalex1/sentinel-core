@@ -1,9 +1,11 @@
 package adapter
 
 import (
+	"net"
 	"strings"
 
 	"github.com/blackalex1/sentinel-core/pkg/routing"
+	"github.com/blackalex1/sentinel-core/pkg/security"
 )
 
 // RoutingRuleValidationRequest represents a routing rule create/update payload for canonical Go validation.
@@ -86,16 +88,52 @@ func ValidateRoutingRule(req RoutingRuleValidationRequest) RoutingRuleValidation
 		}
 	}
 
-	normDomains := domains
+	var normDomains []string
 	if len(domains) > 0 {
-		normDomains = routing.OptimizeDomains(domains)
+		cleanedDomains := routing.CleanDomainList(domains)
+		if len(cleanedDomains) == 0 {
+			return RoutingRuleValidationResult{
+				Valid: false,
+				Error: "Invalid domain, IP or geosite format",
+				Field: "domains",
+			}
+		}
+		for _, d := range cleanedDomains {
+			if ok, errMsg := security.ValidateRuleOrConfig(d); !ok {
+				return RoutingRuleValidationResult{
+					Valid: false,
+					Error: errMsg,
+					Field: "domains",
+				}
+			}
+		}
+		normDomains = routing.OptimizeDomains(cleanedDomains)
 	}
 	if normDomains == nil {
 		normDomains = []string{}
 	}
 
-	normIPs := ips
+	var normIPs []string
 	if len(ips) > 0 {
+		for _, rawIP := range ips {
+			tr := strings.TrimSpace(strings.TrimPrefix(rawIP, "ip:"))
+			if tr == "" {
+				continue
+			}
+			if strings.HasPrefix(tr, "geoip:") || strings.HasPrefix(tr, "ext:") {
+				if ok, errMsg := security.ValidateRuleOrConfig(tr); !ok {
+					return RoutingRuleValidationResult{Valid: false, Error: errMsg, Field: "ips"}
+				}
+				continue
+			}
+			if strings.Contains(tr, "/") {
+				if _, _, err := net.ParseCIDR(tr); err != nil {
+					return RoutingRuleValidationResult{Valid: false, Error: "Invalid CIDR format", Field: "ips"}
+				}
+			} else if net.ParseIP(strings.Trim(tr, "[]")) == nil {
+				return RoutingRuleValidationResult{Valid: false, Error: "Invalid IP or CIDR format", Field: "ips"}
+			}
+		}
 		normIPs = routing.OptimizeCIDRs(ips)
 	}
 	if normIPs == nil {

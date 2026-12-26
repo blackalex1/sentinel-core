@@ -73,6 +73,7 @@ func (r *RoutingRule) ClassifyProtocols() (networks, allApps, nonBTApps []string
 // RoutingSpec contains the full collection of routing rules and global route switches
 type RoutingSpec struct {
 	DefaultAction       RouteAction              `json:"defaultAction"` // Default outbound: proxy or direct
+	DomainStrategy      string                   `json:"domainStrategy,omitempty"`
 	Rules               []RoutingRule            `json:"rules"`
 	Outbounds           []map[string]interface{} `json:"outbounds,omitempty"`
 	AutoDetectInterface bool                     `json:"autoDetectInterface"`

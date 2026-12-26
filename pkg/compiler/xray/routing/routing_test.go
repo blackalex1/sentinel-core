@@ -333,3 +333,64 @@ func TestAppendRoutingOutbounds_NormalizesDetourAndDialerProxyAliases(t *testing
 		t.Fatalf("expected non-standard sockopt.detour removed, got %+v", so2)
 	}
 }
+
+func TestAppendRoutingOutbounds_FlattensLegacyNestedSettingsForXray2612(t *testing.T) {
+	spec := &ast.ConfigSpec{
+		TargetCore:  ast.CoreXray,
+		CoreVersion: "v26.12.22",
+		Routing: &ast.RoutingSpec{
+			Outbounds: []map[string]interface{}{
+				{
+					"tag":      "vless-nested",
+					"protocol": "vless",
+					"settings": map[string]interface{}{
+						"vnext": []interface{}{
+							map[string]interface{}{
+								"address": "198.51.100.10",
+								"port":    443,
+								"users":   []interface{}{map[string]interface{}{"id": "11111111-1111-1111-1111-111111111111", "flow": "xtls-rprx-vision"}},
+							},
+						},
+					},
+					"streamSettings": map[string]interface{}{"network": "tcp", "security": "none"},
+				},
+				{
+					"tag":      "socks-flat",
+					"protocol": "socks",
+					"settings": map[string]interface{}{
+						"servers": []interface{}{
+							map[string]interface{}{
+								"address": "127.0.0.1",
+								"port":    10808,
+								"users":   []interface{}{map[string]interface{}{"user": "u1", "pass": "p1"}},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	var outboundsList []map[string]interface{}
+	_, _, _, _, err := AppendRoutingOutbounds(spec, &outboundsList)
+	if err != nil {
+		t.Fatalf("AppendRoutingOutbounds failed: %v", err)
+	}
+	byTag := map[string]map[string]interface{}{}
+	for _, ob := range outboundsList {
+		byTag[ob["tag"].(string)] = ob
+	}
+
+	vlSet := byTag["vless-nested"]["settings"].(map[string]interface{})
+	if _, hasVnext := vlSet["vnext"]; hasVnext || vlSet["address"] != "198.51.100.10" || vlSet["encryption"] != "none" {
+		t.Fatalf("expected flattened vless settings on v26.12.22, got %+v", vlSet)
+	}
+	if _, hasFlow := vlSet["flow"]; hasFlow {
+		t.Fatalf("expected flow stripped on security=none flat vless outbound, got %+v", vlSet)
+	}
+
+	skSet := byTag["socks-flat"]["settings"].(map[string]interface{})
+	if _, hasSrv := skSet["servers"]; hasSrv || skSet["address"] != "127.0.0.1" || skSet["user"] != "u1" {
+		t.Fatalf("expected flattened socks settings on v26.12.22, got %+v", skSet)
+	}
+}

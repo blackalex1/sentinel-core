@@ -27,11 +27,7 @@ func Build(spec *ast.ConfigSpec) ([]map[string]interface{}, error) {
 				"enabled": false,
 			}
 			if !cb.SniffingDisabled && !cb.AuthEnabled {
-				sniffing = map[string]interface{}{
-					"enabled":      true,
-					"destOverride": []string{"http", "tls", "quic"},
-					"routeOnly":    true,
-				}
+				sniffing = buildClientSniffing(cb, true)
 			}
 
 			socksIn := map[string]interface{}{
@@ -81,10 +77,7 @@ func Build(spec *ast.ConfigSpec) ([]map[string]interface{}, error) {
 				"listen":   listenAddr,
 				"protocol": "http",
 				"settings": httpSettings,
-				"sniffing": map[string]interface{}{
-					"enabled":      true,
-					"destOverride": []string{"http", "tls", "quic"},
-				},
+				"sniffing": buildClientSniffing(cb, false),
 			})
 		}
 
@@ -120,10 +113,7 @@ func Build(spec *ast.ConfigSpec) ([]map[string]interface{}, error) {
 					"listen":   lanAddr,
 					"protocol": "http",
 					"settings": httpSettings,
-					"sniffing": map[string]interface{}{
-						"enabled":      true,
-						"destOverride": []string{"http", "tls", "quic"},
-					},
+					"sniffing": buildClientSniffing(cb, false),
 				})
 			}
 
@@ -147,10 +137,7 @@ func Build(spec *ast.ConfigSpec) ([]map[string]interface{}, error) {
 					"listen":   lanAddr,
 					"protocol": "socks",
 					"settings": socksSettings,
-					"sniffing": map[string]interface{}{
-						"enabled":      true,
-						"destOverride": []string{"http", "tls", "quic"},
-					},
+					"sniffing": buildClientSniffing(cb, false),
 				})
 			}
 		}
@@ -216,4 +203,8 @@ func Build(spec *ast.ConfigSpec) ([]map[string]interface{}, error) {
 	}
 
 	return inbounds, nil
+}
+
+func buildClientSniffing(cb *ast.ClientInboundSpec, defaultRouteOnly bool) map[string]interface{} {
+	return android.BuildXrayTunSniffing(cb, defaultRouteOnly)
 }

@@ -73,8 +73,16 @@ func Build(spec *ast.ConfigSpec) map[string]interface{} {
 		}
 	}
 
+	domainStrategy := "IPIfNonMatch"
+	if spec.Routing != nil {
+		switch spec.Routing.DomainStrategy {
+		case "AsIs", "IPIfNonMatch", "IPOnDemand":
+			domainStrategy = spec.Routing.DomainStrategy
+		}
+	}
+
 	return map[string]interface{}{
-		"domainStrategy": "IPIfNonMatch",
+		"domainStrategy": domainStrategy,
 		"rules":          rules,
 	}
 }

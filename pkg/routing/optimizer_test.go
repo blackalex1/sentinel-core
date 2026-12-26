@@ -83,3 +83,24 @@ func TestOptimizeRules(t *testing.T) {
 		t.Errorf("expected merged Domains [example.com], got %v", optimized[0].Domains)
 	}
 }
+
+func TestOptimize_PreservesExtAndNegatedGeoTags(t *testing.T) {
+	ips := OptimizeCIDRs([]string{"geoip:!private", "ext:geoip.dat:ru", "ext:geoip.dat:ru", "1.1.1.1"})
+	wantIPs := []string{"geoip:!private", "ext:geoip.dat:ru", "1.1.1.1/32"}
+	if !reflect.DeepEqual(ips, wantIPs) {
+		t.Fatalf("OptimizeCIDRs mismatch: got %v, want %v", ips, wantIPs)
+	}
+
+	domains := OptimizeDomains([]string{"geosite:!cn", "ext:geosite.dat:cn", "example.com", "sub.example.com"})
+	wantDomains := []string{"ext:geosite.dat:cn", "geosite:!cn", "example.com"}
+	if !reflect.DeepEqual(domains, wantDomains) {
+		t.Fatalf("OptimizeDomains mismatch: got %v, want %v", domains, wantDomains)
+	}
+
+	if got := SanitizeDomain("  ext:geosite.dat:!cn  "); got != "ext:geosite.dat:!cn" {
+		t.Fatalf("SanitizeDomain did not preserve ext: tag, got %q", got)
+	}
+	if got := SanitizeIP("  ext:geoip.dat:!private  "); got != "ext:geoip.dat:!private" {
+		t.Fatalf("SanitizeIP did not preserve ext: tag, got %q", got)
+	}
+}

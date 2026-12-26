@@ -92,4 +92,39 @@ func TestPortsLoopbackAndVersionHelpers(t *testing.T) {
 	if FormatBrutalBandwidth("100") != "100 mbps" || FormatBrutalBandwidth("200 gbps") != "200 gbps" || FormatBrutalBandwidth("  ") != "" {
 		t.Errorf("FormatBrutalBandwidth mismatch")
 	}
+
+	if !SupportsXrayFlatOutbounds("v26.12.22") || !SupportsXrayFlatOutbounds("26.12.0") || !SupportsXrayFlatOutbounds("v27.1.0") {
+		t.Errorf("expected >= 26.12 to use flat Xray outbound settings")
+	}
+	for _, legacyVer := range []string{"", "v26.11.9", "26.10.31", "25.12.0", "bad"} {
+		if SupportsXrayFlatOutbounds(legacyVer) {
+			t.Errorf("did not expect %q to trigger flat Xray outbound settings", legacyVer)
+		}
+	}
+
+	flatVless := FlattenLegacyXrayOutboundSettings("vless", map[string]interface{}{
+		"vnext": []interface{}{
+			map[string]interface{}{
+				"address": "1.2.3.4",
+				"port":    443,
+				"users":   []interface{}{map[string]interface{}{"id": "uuid-1", "encryption": "none", "flow": "xtls-rprx-vision"}},
+			},
+		},
+	})
+	if _, hasVnext := flatVless["vnext"]; hasVnext || flatVless["address"] != "1.2.3.4" || flatVless["id"] != "uuid-1" || flatVless["flow"] != "xtls-rprx-vision" {
+		t.Errorf("unexpected flattened VLESS settings: %+v", flatVless)
+	}
+
+	flatSocks := FlattenLegacyXrayOutboundSettings("socks", map[string]interface{}{
+		"servers": []interface{}{
+			map[string]interface{}{
+				"address": "127.0.0.1",
+				"port":    10808,
+				"users":   []interface{}{map[string]interface{}{"user": "u1", "pass": "p1"}},
+			},
+		},
+	})
+	if _, hasServers := flatSocks["servers"]; hasServers || flatSocks["address"] != "127.0.0.1" || flatSocks["user"] != "u1" || flatSocks["pass"] != "p1" {
+		t.Errorf("unexpected flattened SOCKS settings: %+v", flatSocks)
+	}
 }

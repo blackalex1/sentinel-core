@@ -4,13 +4,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
 	"regexp"
 	"strings"
 )
 
 var (
-	ruleGeoTagRE = regexp.MustCompile(`^(geoip|geosite):[a-zA-Z0-9_-]+$`)
-	ruleDomainRE = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
+	ruleGeoTagRE    = regexp.MustCompile(`^(geoip|geosite):!?[a-zA-Z0-9_.-]+(?:[!@][a-zA-Z0-9_-]+)*$`)
+	ruleExtGeoTagRE = regexp.MustCompile(`^ext:[a-zA-Z0-9][a-zA-Z0-9_.-]*:!?[a-zA-Z0-9_.-]+(?:[!@][a-zA-Z0-9_-]+)*$`)
+	ruleDomainRE    = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
 )
 
 // PortAction defines the reaction when a connection to a sensitive port is detected.
@@ -228,8 +230,29 @@ func ValidateRuleOrConfig(raw string) (bool, string) {
 	if strings.ContainsAny(trimmed, " \t\r\n") {
 		return false, "Invalid domain, IP or geosite format"
 	}
-	if ruleGeoTagRE.MatchString(trimmed) {
+	if !strings.Contains(trimmed, "..") && (ruleGeoTagRE.MatchString(trimmed) || ruleExtGeoTagRE.MatchString(trimmed)) {
 		return true, "Rule syntax valid"
+	}
+	for _, rxPrefix := range []string{"regexp:", "regex:"} {
+		if strings.HasPrefix(trimmed, rxPrefix) {
+			pattern := strings.TrimPrefix(trimmed, rxPrefix)
+			if pattern == "" {
+				return false, "Invalid domain, IP or geosite format"
+			}
+			if _, err := regexp.Compile(pattern); err != nil {
+				return false, "Invalid regexp pattern"
+			}
+			return true, "Rule syntax valid"
+		}
+	}
+	if strings.HasPrefix(trimmed, "http://") || strings.HasPrefix(trimmed, "https://") {
+		if u, err := url.Parse(trimmed); err == nil && u.Hostname() != "" {
+			host := u.Hostname()
+			if net.ParseIP(host) != nil || ruleDomainRE.MatchString(host) {
+				return true, "Rule syntax valid"
+			}
+		}
+		return false, "Invalid domain, IP or geosite format"
 	}
 	if strings.Contains(trimmed, "/") {
 		if _, _, err := net.ParseCIDR(trimmed); err == nil {
@@ -247,6 +270,8 @@ func ValidateRuleOrConfig(raw string) (bool, string) {
 			break
 		}
 	}
+	cleanDomain = strings.TrimPrefix(cleanDomain, "*.")
+	cleanDomain = strings.TrimPrefix(cleanDomain, ".")
 	if cleanDomain == "" || !ruleDomainRE.MatchString(cleanDomain) {
 		return false, "Invalid domain, IP or geosite format"
 	}

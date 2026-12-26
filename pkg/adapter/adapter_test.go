@@ -373,3 +373,44 @@ func TestIngestDBNode_HostAndTransportFields(t *testing.T) {
 		t.Errorf("expected encryption/pin/reserved preserved: %+v", p)
 	}
 }
+
+func TestValidateRoutingRule_NormalizesWildcardsUrlsRegexAndGeoAttrs(t *testing.T) {
+	validReq := RoutingRuleValidationRequest{
+		OutboundTag: "proxy",
+		Domains: []string{
+			"*.Example.com",
+			"https://Portal.Example.org/login",
+			"geosite:youtube!cn",
+			"geosite:!cn",
+			"ext:geosite_custom.dat:Category-RU",
+			`regexp:^ads\.`,
+		},
+		IPs: []string{"1.1.1.1/32", "geoip:ru", "geoip:!private", "ext:geoip.dat:ru"},
+	}
+	res := ValidateRoutingRule(validReq)
+	if !res.Valid {
+		t.Fatalf("expected valid routing rule, got error=%q field=%q", res.Error, res.Field)
+	}
+	if len(res.NormalizedDomains) != 6 {
+		t.Fatalf("expected 6 normalized domains, got %+v", res.NormalizedDomains)
+	}
+	if len(res.NormalizedIPs) != 4 {
+		t.Fatalf("expected 4 normalized IPs, got %+v", res.NormalizedIPs)
+	}
+
+	badRegex := ValidateRoutingRule(RoutingRuleValidationRequest{
+		OutboundTag: "direct",
+		Domains:     []string{"regexp:[unclosed"},
+	})
+	if badRegex.Valid {
+		t.Fatalf("expected invalid regexp to fail ValidateRoutingRule")
+	}
+
+	badIP := ValidateRoutingRule(RoutingRuleValidationRequest{
+		OutboundTag: "block",
+		IPs:         []string{"999.999.1.1"},
+	})
+	if badIP.Valid {
+		t.Fatalf("expected invalid IP to fail ValidateRoutingRule")
+	}
+}
