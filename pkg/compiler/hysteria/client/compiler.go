@@ -74,16 +74,20 @@ func (c *Compiler) Compile(spec *ast.ConfigSpec) (string, []matrix.NegotiationWa
 	}
 
 	// TLS Settings
+	pinSHA256 := strings.TrimSpace(adaptedNode.PinnedPeerCertSha256)
 	tlsMap := map[string]interface{}{
-		"insecure": adaptedNode.Insecure,
+		// Hysteria 2 still checks the system CA trust store unless tls.insecure is true;
+		// when pinSHA256 is set (e.g. self-signed certs), insecure must be enabled so
+		// Hysteria 2 skips CA verification while enforcing the pinned certificate hash.
+		"insecure": adaptedNode.Insecure || pinSHA256 != "",
 	}
 	if adaptedNode.SNI != "" {
 		tlsMap["sni"] = adaptedNode.SNI
-	} else if spec.StrictMode && adaptedNode.PinnedPeerCertSha256 == "" {
+	} else if spec.StrictMode && pinSHA256 == "" {
 		return "", nil, fmt.Errorf("hysteria2 outbound requires SNI (or pinSHA256 when connecting by IP)")
 	}
-	if adaptedNode.PinnedPeerCertSha256 != "" {
-		tlsMap["pinSHA256"] = adaptedNode.PinnedPeerCertSha256
+	if pinSHA256 != "" {
+		tlsMap["pinSHA256"] = pinSHA256
 	}
 	if adaptedNode.ECHConfigList != "" {
 		tlsMap["ech"] = adaptedNode.ECHConfigList

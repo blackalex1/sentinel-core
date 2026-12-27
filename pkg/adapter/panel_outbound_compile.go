@@ -132,7 +132,8 @@ func buildCanonicalStreamSettings(vals map[string]interface{}, prof *ast.ServerP
 		ts := map[string]interface{}{"serverName": sni, "fingerprint": fp}
 		if prof.PinnedPeerCertSha256 != "" {
 			ts["pinnedPeerCertSha256"] = prof.PinnedPeerCertSha256
-		} else if prof.Insecure {
+		}
+		if prof.Insecure {
 			ts["allowInsecure"] = true
 		}
 		if len(prof.ALPN) > 0 {

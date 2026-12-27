@@ -110,9 +110,9 @@ func IngestPanelOutbound(protocol string, rawSettings, rawStreamSettings interfa
 	}
 
 	insecure := paramBool(tlsSet, "allowInsecure", "insecure") ||
-		paramBool(hystSet, "insecure") ||
-		paramBool(streamSet, "insecure", "allowInsecure") ||
-		paramBool(rawSet, "insecure", "allowInsecure")
+		paramBool(hystSet, "insecure", "allowInsecure") ||
+		paramBool(streamSet, "allowInsecure", "insecure") ||
+		paramBool(rawSet, "allowInsecure", "insecure")
 
 	pinnedCert := firstStr([]map[string]interface{}{tlsSet, streamSet, rawSet}, "pinnedPeerCertSha256", "pinSHA256")
 	spkiRaw := mapGet(tlsSet, "certificatePublicKeySha256")

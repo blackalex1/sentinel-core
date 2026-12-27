@@ -1,6 +1,7 @@
 package client
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -151,5 +152,36 @@ func TestHysteriaClientCompiler_IPv6_RFC3849(t *testing.T) {
 	}
 	if !strings.Contains(outHopping, `"[2001:db8:1000::1]:20000-30000"`) {
 		t.Errorf("expected server address with port hopping to be bracketed IPv6, got: %s", outHopping)
+	}
+}
+
+func TestHysteriaClientCompiler_PinnedCertImpliesInsecure(t *testing.T) {
+	c := NewCompiler()
+	pin := "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff"
+	cfgJSON, _, err := c.Compile(&ast.ConfigSpec{
+		TargetCore: ast.CoreHysteria2,
+		StrictMode: true,
+		ServerNode: &ast.ServerProfile{
+			Protocol:             ast.ProtoHysteria2,
+			Address:              "203.0.113.10",
+			Port:                 443,
+			Password:             "secret",
+			Insecure:             false,
+			PinnedPeerCertSha256: "  " + pin + "  ",
+		},
+	})
+	if err != nil {
+		t.Fatalf("expected pinned cert compile to succeed without explicit SNI/insecure, got: %v", err)
+	}
+	var parsed map[string]interface{}
+	if err := json.Unmarshal([]byte(cfgJSON), &parsed); err != nil {
+		t.Fatalf("invalid compiled json: %v", err)
+	}
+	tlsObj, _ := parsed["tls"].(map[string]interface{})
+	if tlsObj["pinSHA256"] != pin {
+		t.Fatalf("expected trimmed pinSHA256=%q, got %v", pin, tlsObj["pinSHA256"])
+	}
+	if tlsObj["insecure"] != true {
+		t.Fatalf("expected tls.insecure=true when pinSHA256 is configured (required by Hysteria 2 for self-signed certs), got %v", tlsObj["insecure"])
 	}
 }

@@ -87,8 +87,28 @@ func TestCompileOutboundTransitConfig_Hysteria2AndLeafCertPins(t *testing.T) {
 	}
 	httpIn, _ := hyParsed["http"].(map[string]any)
 	tlsObj, _ := hyParsed["tls"].(map[string]any)
-	if httpIn["listen"] != "127.0.0.1:21082" || tlsObj["pinSHA256"] != hexPin {
+	if httpIn["listen"] != "127.0.0.1:21082" || tlsObj["pinSHA256"] != hexPin || tlsObj["insecure"] != true {
 		t.Fatalf("unexpected hysteria2 compiled config: http=%+v tls=%+v", httpIn, tlsObj)
+	}
+
+	// 1b. BuildCanonicalDBOutboundFromFlat preserves allowInsecure alongside pinnedPeerCertSha256,
+	// and IngestPanelOutbound prioritizes allowInsecure over a stale insecure=false alias.
+	stPin, ssPin, profPin, err := BuildCanonicalDBOutboundFromFlat("hysteria2", map[string]any{
+		"tag":                  "hy2-pin-insec",
+		"host":                 "203.0.113.10",
+		"port":                 443,
+		"password":             "secret",
+		"sni":                  "hy2.test.invalid",
+		"pinnedPeerCertSha256": hexPin,
+		"allowInsecure":        true,
+		"insecure":             false,
+	}, nil, nil)
+	if err != nil {
+		t.Fatalf("BuildCanonicalDBOutboundFromFlat failed: %v", err)
+	}
+	tsPin, _ := ssPin["tlsSettings"].(map[string]any)
+	if tsPin["pinnedPeerCertSha256"] != hexPin || tsPin["allowInsecure"] != true || !profPin.Insecure {
+		t.Fatalf("expected both pinnedPeerCertSha256 and allowInsecure preserved, st=%+v ss=%+v prof=%+v", stPin, ssPin, profPin)
 	}
 
 	// 2. Auto/missing hysteria2 binary with 64-hex leaf cert pin routes to Xray (NOT Sing-box!)

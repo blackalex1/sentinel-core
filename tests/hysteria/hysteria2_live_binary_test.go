@@ -2,6 +2,12 @@ package hysteria_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"strings"
@@ -118,4 +124,158 @@ func TestHysteria2_Server_LiveHysteriaBinaryValidation(t *testing.T) {
 	}
 
 	t.Logf("✅ Real Hysteria 2 binary successfully parsed and validated server config")
+}
+
+// Test Live Handshake with Self-Signed Cert + pinSHA256 (Insecure=false in AST) using real Hysteria 2 binary
+func TestHysteria2_Client_LiveSelfSignedPinnedCertHandshake(t *testing.T) {
+	hyBin := findCoreBin("hysteria")
+	if hyBin == "" {
+		t.Skip("hysteria binary not found, skipping live handshake check")
+		return
+	}
+
+	certPath, keyPath, cleanup := createTestCertAndKey(t)
+	defer cleanup()
+
+	certPEM, err := os.ReadFile(certPath)
+	if err != nil {
+		t.Fatalf("read test cert: %v", err)
+	}
+	block, _ := pem.Decode(certPEM)
+	if block == nil {
+		t.Fatalf("decode test cert PEM failed")
+	}
+	sum := sha256.Sum256(block.Bytes)
+	pinHex := hex.EncodeToString(sum[:])
+
+	// Pick free UDP port for server and TCP ports for trafficStats + client HTTP proxy
+	udpAddr, err := net.ResolveUDPAddr("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("resolve udp addr: %v", err)
+	}
+	udpLn, err := net.ListenUDP("udp", udpAddr)
+	if err != nil {
+		t.Fatalf("listen udp: %v", err)
+	}
+	hyPort := udpLn.LocalAddr().(*net.UDPAddr).Port
+	_ = udpLn.Close()
+
+	pickTCPPort := func() int {
+		ln, lErr := net.Listen("tcp", "127.0.0.1:0")
+		if lErr != nil {
+			t.Fatalf("listen tcp: %v", lErr)
+		}
+		p := ln.Addr().(*net.TCPAddr).Port
+		_ = ln.Close()
+		return p
+	}
+	adminPort := pickTCPPort()
+	httpPort := pickTCPPort()
+
+	sc := hyserver.NewCompiler()
+	serverJSON, err := sc.CompileServer(ast.ServerInboundSpec{
+		Protocol:      ast.ProtoHysteria2,
+		ListenAddress: "127.0.0.1",
+		Port:          hyPort,
+		CertPath:      certPath,
+		KeyPath:       keyPath,
+		Clients: []ast.ServerInboundClient{
+			{Email: "user1", Password: "PinTestPassword123"},
+		},
+	}, 0, "info")
+	if err != nil {
+		t.Fatalf("CompileServer failed: %v", err)
+	}
+	// Replace random admin port with free ephemeral port
+	var srvMap map[string]interface{}
+	if err := json.Unmarshal([]byte(serverJSON), &srvMap); err != nil {
+		t.Fatalf("unmarshal server JSON: %v", err)
+	}
+	srvMap["trafficStats"] = map[string]interface{}{"listen": fmt.Sprintf("127.0.0.1:%d", adminPort)}
+	srvBytes, _ := json.MarshalIndent(srvMap, "", "  ")
+
+	srvFile, err := os.CreateTemp("", "hy2-srv-pin-*.json")
+	if err != nil {
+		t.Fatalf("create server config: %v", err)
+	}
+	defer os.Remove(srvFile.Name())
+	_, _ = srvFile.Write(srvBytes)
+	_ = srvFile.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	srvCmd := exec.CommandContext(ctx, hyBin, "server", "-c", srvFile.Name(), "--disable-update-check")
+	if err := srvCmd.Start(); err != nil {
+		t.Fatalf("start hysteria server: %v", err)
+	}
+	defer func() {
+		if srvCmd.Process != nil {
+			_ = srvCmd.Process.Kill()
+		}
+		_, _ = srvCmd.Process.Wait()
+	}()
+	time.Sleep(300 * time.Millisecond)
+
+	// Compile client config with PinnedPeerCertSha256 set and Insecure=false
+	comp := hyclient.NewCompiler()
+	cliJSON, _, err := comp.Compile(&ast.ConfigSpec{
+		TargetCore: ast.CoreHysteria2,
+		LogLevel:   "info",
+		ClientInbound: &ast.ClientInboundSpec{
+			Mode:          ast.InboundModeSystemProxy,
+			ListenAddress: "127.0.0.1",
+			HTTPPort:      httpPort,
+		},
+		ServerNode: &ast.ServerProfile{
+			Protocol:             ast.ProtoHysteria2,
+			Address:              "127.0.0.1",
+			Port:                 hyPort,
+			Username:             "user1",
+			Password:             "PinTestPassword123",
+			SNI:                  "mock.sentinel.internal",
+			Insecure:             false,
+			PinnedPeerCertSha256: pinHex,
+		},
+	})
+	if err != nil {
+		t.Fatalf("compile client config: %v", err)
+	}
+
+	cliFile, err := os.CreateTemp("", "hy2-cli-pin-*.json")
+	if err != nil {
+		t.Fatalf("create client config: %v", err)
+	}
+	defer os.Remove(cliFile.Name())
+	_, _ = cliFile.WriteString(cliJSON)
+	_ = cliFile.Close()
+
+	cliCmd := exec.CommandContext(ctx, hyBin, "client", "-c", cliFile.Name(), "--disable-update-check")
+	outPipe, _ := cliCmd.StdoutPipe()
+	cliCmd.Stderr = cliCmd.Stdout
+	if err := cliCmd.Start(); err != nil {
+		t.Fatalf("start hysteria client: %v", err)
+	}
+	defer func() {
+		if cliCmd.Process != nil {
+			_ = cliCmd.Process.Kill()
+		}
+		_, _ = cliCmd.Process.Wait()
+	}()
+
+	ready := false
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		conn, dErr := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", httpPort), 100*time.Millisecond)
+		if dErr == nil {
+			_ = conn.Close()
+			ready = true
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !ready {
+		buf := make([]byte, 4096)
+		n, _ := outPipe.Read(buf)
+		t.Fatalf("Hysteria 2 client failed to connect with self-signed cert + pinSHA256:\nOutput:\n%s\nClient config:\n%s", string(buf[:n]), cliJSON)
+	}
 }
