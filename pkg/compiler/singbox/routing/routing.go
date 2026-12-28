@@ -42,10 +42,36 @@ func hasProcessNameRules(spec *ast.ConfigSpec) bool {
 	return false
 }
 
+func hasRemoteRuleSetRefs(spec *ast.ConfigSpec) bool {
+	if spec == nil || spec.Routing == nil {
+		return false
+	}
+	for _, r := range spec.Routing.Rules {
+		if !r.IsEnabled() {
+			continue
+		}
+		for _, d := range r.Domains {
+			if strings.HasPrefix(d, "geosite:") {
+				return true
+			}
+		}
+		for _, ip := range r.IPs {
+			if strings.HasPrefix(ip, "geoip:") && strings.TrimPrefix(ip, "geoip:") != "private" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // BuildRoute generates the route object and any required top-level http_clients for Sing-box.
 func BuildRoute(spec *ast.ConfigSpec) (map[string]interface{}, []map[string]interface{}, error) {
 	isV114 := Is114OrNewer(spec.CoreVersion)
-	activeMirror, isDirect := GetActiveRuleMirrorWithStatus()
+	activeMirror := DefaultMirrors[0]
+	isDirect := false
+	if hasRemoteRuleSetRefs(spec) {
+		activeMirror, isDirect = GetActiveRuleMirrorWithStatus()
+	}
 	var httpClients []map[string]interface{}
 
 	route := map[string]interface{}{

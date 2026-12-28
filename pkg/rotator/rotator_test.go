@@ -125,3 +125,18 @@ func TestManagerStatusIdleAndTunnelBinaryDiscovery(t *testing.T) {
 		t.Fatalf("unexpected FindTunnelEngineBinary result: path=%q eng=%q", found, eng)
 	}
 }
+
+func TestResolveRotatorWorkDirIsolatesBinDir(t *testing.T) {
+	binDir := filepath.Join(t.TempDir(), "bin")
+	workDir, err := resolveRotatorWorkDir(StartRequest{BinDir: binDir}, filepath.Join(binDir, "sing-box"), 10919)
+	if err != nil {
+		t.Fatalf("resolveRotatorWorkDir failed: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(workDir) })
+	if workDir == binDir {
+		t.Fatalf("expected isolated workDir distinct from binDir %q", binDir)
+	}
+	if info, statErr := os.Stat(workDir); statErr != nil || !info.IsDir() {
+		t.Fatalf("expected created workDir %q, err=%v", workDir, statErr)
+	}
+}

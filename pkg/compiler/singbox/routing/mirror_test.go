@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/blackalex1/sentinel-core/pkg/ast"
 )
 
 func TestMirror_DefaultMirrorsConfigured(t *testing.T) {
@@ -60,5 +62,36 @@ func TestIs114OrNewer(t *testing.T) {
 	}
 	if !Is114OrNewer("1.14.0") || !Is114OrNewer("2.0.0") {
 		t.Fatalf("expected 1.14.0 and 2.0.0 to be >= 1.14.0")
+	}
+}
+
+func TestHasRemoteRuleSetRefs(t *testing.T) {
+	failoverSpec := &ast.ConfigSpec{
+		Routing: &ast.RoutingSpec{
+			Rules: []ast.RoutingRule{
+				{Action: ast.ActionProxy, OutboundTag: "failover-proxy", Domains: []string{"example.com"}, IPs: []string{"geoip:private"}},
+			},
+		},
+	}
+	if hasRemoteRuleSetRefs(failoverSpec) {
+		t.Fatalf("expected failover/private-geoip spec to skip remote ruleset mirror probing")
+	}
+
+	geoSiteSpec := &ast.ConfigSpec{
+		Routing: &ast.RoutingSpec{
+			Rules: []ast.RoutingRule{{Action: ast.ActionDirect, OutboundTag: "direct", Domains: []string{"geosite:ru"}}},
+		},
+	}
+	if !hasRemoteRuleSetRefs(geoSiteSpec) {
+		t.Fatalf("expected geosite rule to require remote ruleset mirror check")
+	}
+
+	geoIPSpec := &ast.ConfigSpec{
+		Routing: &ast.RoutingSpec{
+			Rules: []ast.RoutingRule{{Action: ast.ActionDirect, OutboundTag: "direct", IPs: []string{"geoip:ru"}}},
+		},
+	}
+	if !hasRemoteRuleSetRefs(geoIPSpec) {
+		t.Fatalf("expected non-private geoip rule to require remote ruleset mirror check")
 	}
 }

@@ -2,6 +2,7 @@ package rotator
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -95,15 +96,8 @@ func (m *Manager) StartFailoverJSON(req StartRequest) StatusResult {
 		engine = "singbox"
 	}
 
-	workDir := strings.TrimSpace(req.WorkDir)
-	if workDir == "" {
-		if strings.TrimSpace(req.BinDir) != "" {
-			workDir = req.BinDir
-		} else {
-			workDir = filepath.Dir(binPath)
-		}
-	}
-	if err := os.MkdirAll(workDir, 0o755); err != nil {
+	workDir, err := resolveRotatorWorkDir(req, binPath, port)
+	if err != nil {
 		return StatusResult{Success: false, Error: err.Error()}
 	}
 
@@ -118,13 +112,13 @@ func (m *Manager) StartFailoverJSON(req StartRequest) StatusResult {
 	}
 
 	localProxy := fmt.Sprintf("socks5://127.0.0.1:%d", port)
-	time.Sleep(800 * time.Millisecond)
+	time.Sleep(1200 * time.Millisecond)
 
 	for attempt := 0; attempt < 6; attempt++ {
 		if !supervisor.IsDetachedTunnelRunning(rotatorSlotName) {
 			return StatusResult{Success: false, Error: fmt.Sprintf("%s rotator exited early", engine)}
 		}
-		probe := m.TestProxyAlive(localProxy, targetHost, 443, 2500*time.Millisecond)
+		probe := m.TestProxyAlive(localProxy, targetHost, 443, 2000*time.Millisecond)
 		if probe.Success {
 			m.mu.Lock()
 			m.proxyURL = localProxy
@@ -141,11 +135,26 @@ func (m *Manager) StartFailoverJSON(req StartRequest) StatusResult {
 				LatencyMs: probe.LatencyMs,
 			}
 		}
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(400 * time.Millisecond)
 	}
 
 	_ = supervisor.StopDetachedTunnel(rotatorSlotName)
 	return StatusResult{Success: false, Error: fmt.Sprintf("%s tunnel started on %d but failed probe to %s", engine, port, targetHost)}
+}
+
+func resolveRotatorWorkDir(req StartRequest, binPath string, port int) (string, error) {
+	workDir := strings.TrimSpace(req.WorkDir)
+	if workDir == "" {
+		// Isolate rotator cache.db/configs from binDir so live server cores never block bbolt on flock().
+		if port <= 0 {
+			port = 10818
+		}
+		workDir = filepath.Join(os.TempDir(), fmt.Sprintf("sentinel-rotator-%d", port))
+	}
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		return "", err
+	}
+	return workDir, nil
 }
 
 // StartNode launches a local failover tunnel dedicated to req.NodeURI.
@@ -193,6 +202,10 @@ func buildFailoverConfig(profiles []*ast.ServerProfile, binDir string, port int,
 }
 
 func (m *Manager) testAndActivateURIs(uris []string, tierName string, req StartRequest) StatusResult {
+	maxCandidates := 60
+	if tierName == "Tier 3" {
+		maxCandidates = 150
+	}
 	seen := make(map[string]struct{})
 	var candidates []string
 	for _, u := range uris {
@@ -205,11 +218,12 @@ func (m *Manager) testAndActivateURIs(uris []string, tierName string, req StartR
 		}
 		seen[clean] = struct{}{}
 		candidates = append(candidates, clean)
-		if len(candidates) >= 60 {
+		if len(candidates) >= maxCandidates {
 			break
 		}
 	}
 	if len(candidates) == 0 {
+		log.Printf("[rotator] %s: no valid proxy candidates", tierName)
 		return StatusResult{Success: false, Error: "no valid proxy candidates"}
 	}
 
@@ -217,7 +231,8 @@ func (m *Manager) testAndActivateURIs(uris []string, tierName string, req StartR
 	if targetHost == "" {
 		targetHost = DefaultTargetHost
 	}
-	checked := diagnostics.BatchCheckProxies(candidates, targetHost, 443, true, 3*time.Second, 32)
+	log.Printf("[rotator] %s: probing %d candidates...", tierName, len(candidates))
+	checked := diagnostics.BatchCheckProxies(candidates, targetHost, 443, true, 2500*time.Millisecond, 64)
 	var working []diagnostics.ProxyBatchResult
 	for _, r := range checked {
 		if r.Success {
@@ -225,6 +240,7 @@ func (m *Manager) testAndActivateURIs(uris []string, tierName string, req StartR
 		}
 	}
 	if len(working) == 0 {
+		log.Printf("[rotator] %s: 0/%d candidates reachable", tierName, len(candidates))
 		return StatusResult{Success: false, Error: fmt.Sprintf("%s: 0/%d nodes alive", tierName, len(candidates))}
 	}
 
@@ -232,6 +248,7 @@ func (m *Manager) testAndActivateURIs(uris []string, tierName string, req StartR
 	if len(working) > 10 {
 		working = working[:10]
 	}
+	log.Printf("[rotator] %s: testing failover tunnel (%d nodes) -> %s...", tierName, len(working), targetHost)
 
 	var parsedProfiles []*ast.ServerProfile
 	var workingURIs []string
@@ -262,6 +279,8 @@ func (m *Manager) testAndActivateURIs(uris []string, tierName string, req StartR
 		if req.CacheFile != "" {
 			_ = SaveCachedNodes(req.CacheFile, workingURIs, req.ExcludeProxyURI)
 		}
+	} else {
+		log.Printf("[rotator] %s: %s", tierName, res.Error)
 	}
 	return res
 }
@@ -288,6 +307,7 @@ func (m *Manager) FindAndStart(req StartRequest) StatusResult {
 		}{{"Custom", req.CustomSources}}
 	}
 	for _, tier := range tiers {
+		log.Printf("[rotator] Fetching %s proxy lists (%d sources)...", tier.name, len(tier.sources))
 		uris := FetchTierURIs(m.httpClient, tier.sources)
 		if res := m.testAndActivateURIs(uris, tier.name, req); res.Success {
 			return res
